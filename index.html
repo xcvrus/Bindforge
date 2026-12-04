@@ -1,1 +1,59 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bindforge — мастерская раскладок</title><link rel="stylesheet" href="type.css"><link rel="stylesheet" href="style.css"></head><body><header><b>◈ &nbsp; Bindforge</b><span>DOTA 2</span></header><main><h1 class="pageTitle">Перенос способностей</h1><div id="steps" aria-label="Шаги быстрой установки"></div><section id="upload" class="intro"><div class="portraits" aria-hidden="true"></div><h2>Откройте настройки Dota 2</h2><p>Выберите dotakeys_personal.lst. Bindforge прочитает раскладку и подготовит копию файла.</p><label class="cta">Открыть файл .lst<input id="file" type="file" accept=".lst"></label><span id="status" role="status">dotakeys_personal.lst</span></section><div id="work" hidden><div id="editing"><div class="editLayout"><aside class="editRail"><div class="editorTop"><h2 id="modeTitle"></h2><button id="change" aria-describedby="modeHint"></button><p id="modeHint"></p></div><div id="sets"></div><button id="add">＋ Добавить набор</button></aside><section id="review"><div class="heading"><h2>Предпросмотр героя</h2></div><div id="picker"></div><div class="heroLine"><div id="detail"></div><div class="compare" role="group" aria-label="Состояние профиля"><button id="before">До</button><button id="after">После</button></div></div><div id="slotReadout" class="diff"></div><div class="legend"><span class="swatch plainMark"></span> Основное <span class="swatch altMark"></span> Alt + клавиша <span class="systemLegend"></span> Системная</div><div class="devices"><div class="scroll"><div id="map"></div></div><div id="mouse"></div></div></section></div></div><section class="finish" id="finish"><div><h2>Перенос в профили</h2><p id="summary"></p><p id="outcome" role="status">Общие клавиши способностей будут освобождены в скачанной копии.</p></div><button class="cta" id="download">Скачать файл .lst</button></section><div id="actions"><button id="back">Назад</button><button class="cta" id="next"></button></div></div></main><script src="heroes.js"></script><script src="keyboard.js"></script><script src="icons.js"></script><script src="transfer.js"></script><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Bindforge — мастерская раскладок</title>
+  <link rel="stylesheet" href="type.css"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><b>◈ Bindforge</b><span>DOTA 2</span></header>
+<main>
+  <div id="steps" aria-label="Шаги переноса"></div>
+  <h1 class="pageTitle">Перенос способностей</h1>
+  <section id="upload" class="intro">
+    <div class="portraits" aria-hidden="true"></div>
+    <h2>Откройте настройки Dota 2</h2>
+    <p>Выберите dotakeys_personal.lst, чтобы перенести назначения способностей в профили героев.</p>
+    <label class="cta">Открыть файл .lst<input id="file" type="file" accept=".lst"></label>
+    <a class="guideLink" href="guide.html">Зачем переносить назначения?</a>
+    <span id="status" role="status"></span>
+  </section>
+  <div id="work" hidden>
+    <section id="modeChoice" hidden>
+      <h2>Кому назначить клавиши?</h2>
+      <div class="choiceGrid">
+        <button id="chooseQuick"><strong>Героям без личного профиля</strong><span id="quickCount"></span></button>
+        <button id="chooseManual"><strong>Распределить героев вручную</strong><span>Своя раскладка для каждой группы героев</span></button>
+      </div>
+    </section>
+    <div id="editing" data-mode="quick" data-pane="heroes">
+      <div class="editLayout">
+        <div class="editorTop"><h2 id="modeTitle"></h2><p id="modeHint"></p><button id="change"></button></div>
+        <nav id="setBar" aria-label="Раскладки" hidden><div id="setTabs"></div><button id="add">＋ Раскладка</button></nav>
+        <div id="paneSwitch" aria-label="Панель редактора"><button id="showHeroes">Герои</button><button id="showKeys">Клавиши</button></div>
+        <section id="recipientPanel" aria-labelledby="recipientTitle" hidden><h2 id="recipientTitle">Получатели</h2><div id="picker"></div></section>
+        <div class="editRail">
+          <div id="sets"></div>
+          <div class="reviewPanel">
+            <section id="review" aria-label="Предпросмотр героя">
+              <h2 id="reviewTitle">Предпросмотр</h2>
+              <div class="heroLine"><img id="previewPortrait" alt=""><div id="detail"><button id="choosePreviewHero" aria-haspopup="dialog"></button><div id="profileStatus"></div></div><div class="compare" role="group" aria-label="Состояние профиля"><button id="before">До</button><button id="after">После</button></div></div>
+
+
+              <details id="devicePanel" open class="devicePanel"><summary>Клавиатура и мышь</summary>
+                <div class="legend"><span class="swatch plainMark"></span> Основное <span class="swatch altMark"></span> Alt + клавиша <span class="systemLegend"></span> Системная</div>
+                <div class="devices"><div class="scroll"><div id="map"></div></div><div id="mouse"></div></div>
+              </details>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+    <section class="finish" id="finish"><h2>Проверка раскладок</h2><p id="summary"></p><div id="exportReview"></div><p id="outcome" role="status">Общие клавиши Cast и Quick Cast будут освобождены в скачанной копии.</p><button class="cta" id="download">Скачать файл .lst</button></section>
+    <div id="actions"><button id="back">Назад</button><div id="editNext"><p id="editSummary" role="status"></p><button class="cta" id="next"></button></div></div>
+  </div>
+</main>
+<dialog id="heroDialog" aria-labelledby="dialogTitle"><div class="dialogBar"><h2 id="dialogTitle">Герой для предпросмотра</h2><button id="closeHeroDialog">Закрыть</button></div><div id="previewGrid"></div></dialog>
+<script src="heroes.js"></script><script src="keyboard.js"></script><script src="icons.js"></script><script src="transfer.js"></script><script src="app.js"></script>
+</body></html>

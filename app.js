@@ -5,19 +5,55 @@ const combo=n=>[field(n,'Modifier'),field(n,'Key')].filter(Boolean).join('+');
 const $=id=>document.getElementById(id), E=(tag,text='')=>Object.assign(document.createElement(tag),{textContent:text});
 const slots=['Primary1','Primary2','Primary3','Secondary1','Secondary2','Ultimate'];
 let data,sets=[],hero='chen',sequence=0;
-const title=i=>i?'Набор '+(i+1):'Основной набор';
+const title=i=>'Раскладка '+(i+1);
 const people=()=>[...new Set([...roster,...data.heroes])].sort((a,b)=>nameOf(a).localeCompare(nameOf(b)));
 function button(text,click){const b=E('button',text);b.onclick=click;return b}
-function select(options,value,change){const s=E('select');for(const [v,t] of options)s.add(new Option(t,v));s.value=value;s.onchange=()=>change(s.value);return s}
-function make(entries){return {entries:[...entries],targets:new Set(),source:'',variant:'QuickCast',open:false,query:''}}
-function edit(s,name,changes){
+function appendQuickCastControl(cell,group,name,entry,original,slot){
+ const mode=entry && field(entry,'Mode');
+ const sourceMode=original && field(original,'Mode');
+ const controlId='quick-mode-'+slot;
+ function setMode(value){
+  edit(group,name,{Mode:value});
+  $(controlId).focus({preventScroll:true});
+ }
+ const next=mode==='1'?'2':'1';
+ const toggle=button('',()=>setMode(next));
+ toggle.id=controlId;
+ toggle.className='quickModeButton';
+ const symbol=E('b',mode==='1'?'↓':mode==='2'?'↑':'·');
+ symbol.setAttribute('aria-hidden','true');
+ const label=mode==='1'?'Нажатие':mode==='2'?'Отпускание':'Из файла';
+ toggle.append(symbol,E('span',label));
+ toggle.setAttribute('aria-label','Слот '+slot+' · '+label+'. Переключить на '+(next==='1'?'нажатие':'отпускание'));
+ toggle.disabled=!loaded;
+ cell.append(toggle);
+ if(mode!==sourceMode){
+  const reset=button('Как в файле',()=>setMode(sourceMode));
+  reset.className='quickReset';
+  cell.append(reset);
+ }
+}
+function make(entries){return {entries:[...entries],targets:new Set(),source:'',sourceOpen:false}}
+function updateEntry(s,name,changes){
  const old=s.entries.find(n=>n.name===name);
  const children=(old?.children||[]).filter(n=>!Object.hasOwn(changes,n.name));
  for(const [k,v] of Object.entries(changes))if(v)children.push({name:k,value:v});
  const raw='"'+name+'"\n{\n'+children.map(n=>n.start!==undefined?data.source.slice(n.start,n.end):'"'+n.name+'" "'+n.value+'"').join('\n')+'\n}';
  const entry={name,children,raw};
  if(old)s.entries.splice(s.entries.indexOf(old),1,entry);else s.entries.push(entry);
- render()
+}
+function edit(s,name,changes){
+ updateEntry(s,name,changes);
+ render();
+}
+function assignKey(s,slot,variant,key,modifier){
+ const name='Ability'+slot;
+ const other=s.entries.find(entry=>entry.name===(variant?name:name+'QuickCast'));
+ if(!quickMode&&key&&other&&field(other,'Key')?.toUpperCase()===key.toUpperCase()
+    &&(field(other,'Modifier')||'').toUpperCase()===modifier.toUpperCase()){
+  updateEntry(s,other.name,{Key:'',Modifier:''});
+ }
+ edit(s,name+variant,{Key:key,Modifier:key?modifier:''});
 }
 function capture(b,save){if(!loaded){$('file').click();return}b.textContent='Нажмите…';b.focus();b.onblur=render;
  function finish(key,mod){b.onblur=null;b.onkeydown=null;b.onpointerdown=null;b.onwheel=null;save(key,mod)}
@@ -25,20 +61,41 @@ function capture(b,save){if(!loaded){$('file').click();return}b.textContent='Н�
  const k=({Space:'SPACE',Backquote:'`',ArrowUp:'UPARROW',ArrowDown:'DOWNARROW',ArrowLeft:'LEFTARROW',ArrowRight:'RIGHTARROW',Backslash:'\\',Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/'}[e.code]||e.code.replace(/^(Key|Digit)/,'').toUpperCase());finish(['Delete','Backspace'].includes(e.key)?'':k,e.altKey?'ALT':'')};
  b.onpointerdown=e=>{e.preventDefault();finish('MOUSE'+([1,3,2,4,5][e.button]||1),e.altKey?'ALT':'')};b.onwheel=e=>{e.preventDefault();finish(e.deltaY<0?'MWHEELUP':'MWHEELDOWN',e.altKey?'ALT':'')};
 }
-let quickMode=true,quickSet,loaded=false,step=0;
+let quickMode=true,quickSet,loaded=false,step=0,choosingMode=false;
 function activeSets(){return quickMode?[quickSet]:sets}
-let advancedVisited=false,pickerData;
+let advancedVisited=false,pickerData,recipientSet;
 $('change').onclick=()=>{
  if(quickMode&&!advancedVisited){sets=[make(quickSet.entries)];advancedVisited=true}
- quickMode=!quickMode;render();
+ quickMode=!quickMode;
+ recipientSet=quickMode?undefined:sets[0];
+
+ $('devicePanel').open=true;
+ setPane('heroes');
+ render();
+ if(recipientSet)revealRecipients();
 };
+function setPane(pane){
+ $('editing').dataset.pane=pane;
+ $('showHeroes').setAttribute('aria-pressed',pane==='heroes');
+ $('showKeys').setAttribute('aria-pressed',pane==='keys');
+}
+$('showHeroes').onclick=()=>setPane('heroes');
+$('showKeys').onclick=()=>setPane('keys');
+$('chooseQuick').onclick=()=>{choosingMode=false;render()};
+$('chooseManual').onclick=()=>{choosingMode=false;$('change').click()};
+function revealRecipients(){
+ setPane('heroes');
+ const picker=$('picker');
+ picker.scrollIntoView({block:'nearest'});
+ picker.querySelector('input').focus({preventScroll:true});
+}
 function applySource(group,id){
  group.source=id;group.entries=[...(data.templates.get(id)||data.abilities)];
- group.pickSource=false;group.open=true;if(id)hero=id;render()
+ group.sourceOpen=false;render()
 }
-function attributeGrid(host,group=null){
- const choosing=Boolean(group?.pickSource);
+function attributeGrid(host,group=null,choosing=false,query=''){
  const search=E('input');search.type='search';search.placeholder='Найти героя';search.setAttribute('aria-label','Найти героя');
+ search.value=query;
  const board=E('div');board.className='attributeBoard';
  function fill(){
   board.replaceChildren();
@@ -47,47 +104,208 @@ function attributeGrid(host,group=null){
    const col=E('div');col.className='attributeCol '+attr;const heading=E('h4'),icon=E('img');icon.src='attributes/'+({str:'strength',agi:'agility',int:'intelligence',all:'universal'})[attr]+'.png';icon.alt=title;heading.title=title;if(attr==='unknown')heading.textContent=title;else heading.append(icon);col.append(heading);
    const tiles=E('div');tiles.className='faces';
    for(const n of names){
-    const face=button('',()=>{hero=n;preview()});
+    const face=button('',null);
+    if(!choosing){
+     face.dataset.previewHero=n;
+     face.onpointerenter=()=>preview(n);
+     face.onpointerleave=()=>preview();
+     face.onfocus=()=>preview(n);
+     face.onblur=()=>preview();
+    }
+
     const img=E('img');img.src='portraits/'+n+'.png';img.alt='';img.loading='lazy';face.append(img);face.title=nameOf(n);face.setAttribute('aria-label',nameOf(n));
     if(data.heroes.has(n)){face.classList.add('profileFace');face.title+=' · Личный профиль';face.setAttribute('aria-label',face.title)}
-    if(choosing){face.setAttribute('aria-pressed',group.source===n);face.onclick=()=>applySource(group,n)}
-    else if(group){face.setAttribute('aria-pressed',group.targets.has(n));face.disabled=sets.some(o=>o!==group&&o.targets.has(n));face.onclick=()=>{group.targets.has(n)?group.targets.delete(n):group.targets.add(n);hero=n;render()}}
-    face.onpointerenter=face.onfocus=()=>{hero=n;preview()};tiles.append(face)
+    if(host.id==='previewGrid'){
+     face.setAttribute('aria-pressed',hero===n);
+     face.onclick=()=>{hero=n;$('heroDialog').close();preview();};
+    }else if(choosing){face.setAttribute('aria-pressed',group.source===n);face.onclick=()=>applySource(group,n)}
+    else if(group){
+     face.append(E('span',nameOf(n)));
+     const owner=sets.find(s=>s.targets.has(n));
+     face.setAttribute('aria-pressed',owner===group);
+     if(owner&&owner!==group){
+      face.title+=' · Перенести из раскладки '+(sets.indexOf(owner)+1);
+      face.setAttribute('aria-label',face.title);
+     }
+     face.onclick=()=>{
+      if(owner)owner.targets.delete(n);
+      if(owner!==group)group.targets.add(n);
+      hero=n;
+      render();
+      const updated=[...host.querySelectorAll('[data-preview-hero]')].find(tile=>tile.dataset.previewHero===n);
+      updated?.focus({preventScroll:true});
+     }
+    }
+    tiles.append(face)
    }col.append(tiles);board.append(col)
   }
   if(!board.children.length)board.append(E('p','Героев не найдено'))
- }search.oninput=fill;const tools=E('div');tools.className='atlasTools';tools.append(search,E('span','◆ Личный профиль'));host.append(tools,board);fill()
+ }search.oninput=fill;const tools=E('div');tools.className='atlasTools';tools.append(search,E('span','◆ Личный профиль'));
+ if(group&&!choosing){
+  const heading=E('h3',title(sets.indexOf(group))+' · Выбрано: '+group.targets.size);
+  host.append(heading);
+  const remaining=people().filter(n=>!data.heroes.has(n)&&!sets.some(s=>s.targets.has(n)));
+  const addRemaining=button('Выбрать свободных без профиля ('+remaining.length+')',()=>{
+   for(const n of remaining)group.targets.add(n);
+   render()
+  });
+  addRemaining.disabled=remaining.length===0;
+  const clearTargets=button('Снять весь выбор',()=>{group.targets.clear();render()});
+  clearTargets.disabled=group.targets.size===0;
+  tools.append(addRemaining,clearTargets);
+  host.append(E('p','Нажмите на портрет, чтобы добавить или перенести героя. Героя с личным профилем можно выбрать вручную.'));
+ }
+
+ host.append(tools,board);fill()
 }
+$('choosePreviewHero').onclick=()=>{
+ const grid=$('previewGrid');
+ grid.replaceChildren();
+ attributeGrid(grid);
+ $('heroDialog').showModal();
+ grid.querySelector('input').focus();
+};
+$('closeHeroDialog').onclick=()=>$('heroDialog').close();
 function render(){
- if(loaded&&pickerData!==data){$('picker').replaceChildren();attributeGrid($('picker'));pickerData=data}
- $('add').hidden=quickMode;
- $('sets').replaceChildren();activeSets().forEach((s,i)=>{
- const box=E('section'),head=E('div');head.className='heading';head.append(E('h2',title(i)));if(i)head.append(button('Удалить набор',()=>{sets.splice(i,1);render()}));box.append(head);
- if(quickMode)box.append(E('p','Этот набор получат герои без индивидуального профиля.'));
- const modes=E('div');modes.className='bar';for(const [v,t] of [['','Обычный каст'],['QuickCast','Quick Cast']]){const b=button(t,()=>{s.variant=v;render()});b.setAttribute('aria-pressed',s.variant===v);modes.append(b)}box.append(modes);
- const deck=E('div');deck.className='slots';slots.forEach((id,j)=>{const cell=E('div');cell.className='slot';const name='Ability'+id+s.variant,n=s.entries.find(x=>x.name===name);const key=button(n&&field(n,'Key')?combo(n):'—',()=>capture(key,(k,m)=>edit(s,name,{Key:k,Modifier:k?m:''})));if(n&&field(n,'Key'))key.classList.add(field(n,'Modifier')?.toUpperCase()==='ALT'?'bindAlt':'bindMain');cell.append(E('small','СЛОТ '+(j+1)),key);
- if(s.variant==='QuickCast'){const mode=n&&field(n,'Mode');cell.append(select([['','Из файла'],['1','↓ Нажатие'],['2','↑ Отпускание']],['1','2'].includes(mode)?mode:'',v=>edit(s,name,{Mode:v||field((data.templates.get(s.source)||data.abilities).find(x=>x.name===name)||{children:[]},'Mode')})))}deck.append(cell)});if(!loaded)deck.querySelectorAll('select').forEach(el=>el.disabled=true);box.append(deck,E('p','Нажмите на слот и введите клавишу или сочетание с Alt. Delete очищает назначение.'));
+ if(loaded&&!quickMode){
+  const picker=$('picker');
+  const query=pickerData===data?picker.querySelector('input')?.value:'';
+  picker.replaceChildren();
+  attributeGrid(picker,recipientSet,false,query);
+  pickerData=data;
+ }
+ $('setBar').hidden=quickMode;
+ $('recipientPanel').hidden=quickMode;
+
+ $('setTabs').replaceChildren(...(quickMode?[]:sets.map((set,index)=>{
+  const tab=button(title(index)+' · '+set.targets.size,()=>{
+   recipientSet=set;
+   render();
+   $('setTabs').children[index].focus({preventScroll:true});
+  });
+  tab.setAttribute('aria-pressed',set===recipientSet);
+  tab.setAttribute('aria-controls','sets picker');
+  return tab;
+ })));
+ const s=quickMode?quickSet:recipientSet;
+ const i=quickMode?0:sets.indexOf(s);
+ const box=E('section'),head=E('div');head.className='heading';
+ head.append(E('h2',quickMode?'Назначения':title(i)));
+ if(i>0)head.append(button('Удалить раскладку',()=>{
+  sets.splice(i,1);
+  recipientSet=sets[i-1];
+  render();
+ }));
+ box.append(head);
+ const deck=E('div');
+ deck.className='slots';
+ const sourceEntries=data.templates.get(s.source)??data.abilities;
+ for(const [index,slot] of slots.entries()){
+  const cell=E('div');
+  cell.className='slot';
+  const heading=E('div');
+  heading.className='slotHeading';
+  heading.append(E('small','Слот '+(index+1)));
+  cell.append(heading);
+  for(const [suffix,cast] of castModes){
+   const name='Ability'+slot+suffix;
+   const entry=s.entries.find(n=>n.name===name);
+   const original=sourceEntries.find(n=>n.name===name);
+   const value=entry&&field(entry,'Key')?combo(entry):'';
+   const row=E('div');
+   row.className='slotBinding';
+   const key=button(value||'+ '+cast,()=>capture(key,(k,m)=>assignKey(s,slot,suffix,k,m)));
+   key.dataset.binding=name;
+   key.className=value?(field(entry,'Modifier')?.toUpperCase()==='ALT'?'bindAlt':'bindMain'):'emptyBinding';
+   key.setAttribute('aria-label','Слот '+(index+1)+' · '+cast+' · '+(value||'назначить'));
+   row.append(key);
+   if(value)row.append(E('small',cast));
+   cell.append(row);
+   const previous=original&&field(original,'Key')?combo(original):'';
+   if(previous!==value){
+    const change=E('small',(previous||'Без клавиши')+' → '+(value||'Без клавиши'));
+    change.className='slotChange';
+    cell.append(change);
+   }
+   if(suffix && (value || entry))appendQuickCastControl(cell,s,name,entry,original,index+1);
+  }
+  deck.append(cell);
+ }
+ box.append(deck,E('p','Нажмите на клавишу для переназначения. Delete очищает её, Esc отменяет ввод.'));
  if(!quickMode){
   const area=E('div');area.className='routing';
   const route=E('div');route.className='routeTabs';
-  function tab(label,detail,source){
-   const b=button('',()=>{s.open=!(s.open&&Boolean(s.pickSource)===source);s.pickSource=source;render()});
-   b.setAttribute('aria-expanded',s.open&&Boolean(s.pickSource)===source);b.append(E('small',label),E('b',detail+' ▾'));return b
+  const source=button('',()=>{s.sourceOpen=!s.sourceOpen;render()});
+  source.setAttribute('aria-expanded',s.sourceOpen);
+  source.append(E('small','Взять назначения из'),E('b',s.source?nameOf(s.source):'Общие способности'));
+  route.append(source);area.append(route);
+  if(s.sourceOpen){
+   area.append(button('Использовать общие способности',()=>applySource(s,'')));
+   attributeGrid(area,s,true);
   }
-  route.append(tab('Взять назначения из',s.source?nameOf(s.source):'Общие способности',true),tab('Применить к героям','Выбрано: '+s.targets.size,false));area.append(route);
-  if(s.open){if(s.pickSource){area.append(E('p','Выберите профиль, чтобы скопировать его способности в набор.'),button('Использовать общие способности',()=>applySource(s,'')))}attributeGrid(area,s)}
   box.append(area)
- };$('sets').append(box)
- });preview();showStep()
+ }
+ $('sets').replaceChildren(box);
+ preview();showStep()
 }
-const modeText=n=>n.name.endsWith('QuickCast')?({'1':'↓','2':'↑'}[field(n,'Mode')]||' QC'):n.name.endsWith('AutoCast')?' авто':'';
+const castModes=[['','Обычный каст'],['QuickCast','Quick Cast']];
+function slotBindingLabels(entries,slot,suffix){
+ const name='Ability'+slot+suffix;
+ return entries.filter(entry=>entry.name===name&&field(entry,'Key')).map(entry=>{
+  const key=combo(entry).replace(/^ALT\+/i,'Alt+');
+  if(!suffix)return key;
+  const mode=field(entry,'Mode');
+  const trigger=mode==='1'?'При нажатии':mode==='2'?'При отпускании':
+   mode===undefined?'Режим из файла':'Режим из файла (Mode='+JSON.stringify(mode)+')';
+  return key+' · '+trigger;
+ });
+}
+function abilityIcon(heroId,index){
+ if(['morphling','invoker','rubick','kez','lone_druid','troll_warlord'].includes(heroId))return null;
+ const id=abilitiesByHero[heroId]?.[index];
+ if(!id||id==='generic_hidden')return null;
+ const image=E('img');
+ image.alt='';
+ image.src='https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/abilities/'+id+'.png';
+ image.onerror=()=>image.remove();
+ return image;
+}
 let showOriginal=false;
-function preview(){
- const before=data.templates.get(hero)??data.abilities,after=resultEntries(data,activeSets(),hero),shown=showOriginal?before:after;
- const idx=activeSets().findIndex(s=>s.targets.has(hero));$('detail').replaceChildren(E('h3',nameOf(hero)),E('span',showOriginal?(data.heroes.has(hero)?'Исходный личный профиль':'Исходные общие назначения'):(idx>=0?title(idx):data.heroes.has(hero)?'Личный профиль':'Копия исходных общих назначений')));
- const diff=E('div');diff.className='diff';slots.forEach((id,i)=>{const desc=arr=>arr.filter(transferable).filter(n=>n.name.startsWith('Ability'+id)&&field(n,'Key')).map(n=>combo(n)+modeText(n)).join(' / ')||'—';const a=desc(before),b=desc(after);diff.append(E('span',(i+1)+' · '+(showOriginal?a:a===b?b:a+' → '+b))) });$('slotReadout').replaceChildren(...diff.children);$('before').setAttribute('aria-pressed',showOriginal);$('after').setAttribute('aria-pressed',!showOriginal);
- const bindings=new Map();for(const n of [...data.keys.children.filter(n=>n.children&&!/^(ShopTab|ShopSlot|Spectator|Cam)/i.test(n.name)&&!data.abilities.includes(n)),...shown]){const k=field(n,'Key');if(!k)continue;const code=(field(n,'Modifier')||'')+k.toUpperCase();if(!bindings.has(code))bindings.set(code,[]);bindings.get(code).push(n)}
- function cap(k,label=k){const c=E('span');c.append(E('b',label));c.className='cap';const hints=[];for(const mod of ['','ALT']){const ns=bindings.get(mod+k)||[];if(!ns.length)continue;c.classList.add(mod?'alternate':'ordinary');hints.push((mod?'Alt+':'')+k+' · '+ns.map(n=>n.name).join(', '));const j=slots.findIndex(id=>ns.some(n=>n.name.startsWith('Ability'+id)));if(j<0)continue;const mark=E('em',String(j+1));mark.className=mod?'alt':'';c.append(mark);const id=abilitiesByHero[hero]?.[j];if(!id||id==='generic_hidden'||['morphling','invoker','rubick','kez','lone_druid','troll_warlord'].includes(hero))continue;const im=E('img');im.className=mod?'alt':'';im.alt='';im.src='https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/abilities/'+id+'.png';im.onload=()=>mark.hidden=true;im.onerror=()=>im.remove();c.append(im)}c.title=hints.join('\n');if(k==='SPACE')c.style.flex=5;return c}
+function preview(previewHero=hero){
+ const before=data.templates.get(previewHero)??data.abilities,after=resultEntries(data,activeSets(),previewHero),shown=showOriginal?before:after;
+ const idx=activeSets().findIndex(s=>s.targets.has(previewHero));$('choosePreviewHero').textContent=nameOf(previewHero)+' ▾';$('profileStatus').replaceChildren(E('span',showOriginal?(data.heroes.has(previewHero)?'Исходный личный профиль':'Исходные общие назначения'):(idx>=0?'Получит: '+title(idx):data.heroes.has(previewHero)?'Сохранит личный профиль':'Копия исходных общих назначений')));
+ $('previewPortrait').src='portraits/'+previewHero+'.png';
+ document.querySelectorAll('#sets .slotHeading').forEach((heading,index)=>{
+  heading.querySelector('img')?.remove();
+  const image=abilityIcon(previewHero,index);
+  if(image)heading.prepend(image);
+ });
+ $('before').setAttribute('aria-pressed',showOriginal);
+ $('after').setAttribute('aria-pressed',!showOriginal);
+ if($('devicePanel').open)renderDeviceMap(shown,previewHero);
+ const selected=new Set(activeSets().flatMap(s=>[...s.targets]));
+ $('summary').textContent=(quickMode?'Новых профилей: ':'Выбрано вручную: ')+selected.size+' · Получат исходные общие: '+people().filter(n=>!selected.has(n)&&!data.heroes.has(n)).length+' · Общих назначений будет снято: '+data.abilities.filter(n=>transferable(n)&&field(n,'Key')).length;
+ $('editSummary').textContent=$('summary').textContent;
+ $('summary').textContent+=' · Сохранят личный профиль: '+[...data.heroes].filter(id=>!selected.has(id)).length;
+}
+$('devicePanel').ontoggle=()=>{
+ if($('devicePanel').open)preview();
+};
+function renderDeviceMap(shown,previewHero){
+ const bindings=new Map();
+ const registerBinding=(entry,allowAlt)=>{
+  const key=field(entry,'Key');
+  const modifier=(field(entry,'Modifier')||'').toUpperCase();
+  if(!key||(modifier&&!allowAlt))return;
+  const code=modifier+key.toUpperCase();
+  if(!bindings.has(code))bindings.set(code,[]);
+  bindings.get(code).push(entry);
+ };
+ for(const entry of data.keys.children){
+  if(entry.children&&!/^(ShopTab|ShopSlot|Spectator|Cam)/i.test(entry.name)&&!data.abilities.includes(entry))registerBinding(entry,false);
+ }
+ for(const entry of shown.filter(transferable))registerBinding(entry,true);
+ function cap(k,label=k){const c=E('span');c.append(E('b',label));c.className='cap';const hints=[];for(const mod of ['','ALT']){const ns=bindings.get(mod+k)||[];if(!ns.length)continue;c.classList.add(mod?'alternate':'ordinary');if(mod){const badge=E('span','Alt');badge.className='altLabel';c.append(badge)}hints.push((mod?'Alt+':'')+k+' · '+ns.map(n=>{const i=slots.findIndex(slot=>n.name.startsWith('Ability'+slot));if(i<0)return n.name;const quick=n.name.endsWith('QuickCast');const trigger=field(n,'Mode');return 'Слот '+(i+1)+' · '+(quick?'Quick Cast · '+(trigger==='1'?'при нажатии':trigger==='2'?'при отпускании':'режим из файла'):'Обычный каст')}).join(', '));const j=slots.findIndex(id=>ns.some(n=>n.name.startsWith('Ability'+id)));if(j<0)continue;const mark=E('em',String(j+1));mark.className=mod?'alt':'';c.append(mark);const im=abilityIcon(previewHero,j);if(!im)continue;im.className=mod?'alt':'';im.onload=()=>mark.hidden=true;im.onerror=()=>im.remove();c.append(im)}c.title=hints.join('\n');if(k==='SPACE')c.style.flex=5;return c}
  $('map').replaceChildren(...KEY_ROWS.map(row=>{
   const line=E('div');line.className='row';
   for(const key of row){if(key.gap)continue;const tile=cap(key.id,key.id==='LIGHT'?'RGB':key.label);if(/^(ESCAPE|[LR](CTRL|WIN|SHIFT)|PRTSC|LIGHT|FN)$/.test(key.id))tile.classList.add('systemKey');tile.style.flex=String(key.gap||key.w||1);line.append(tile)}
@@ -98,40 +316,165 @@ function preview(){
   const tile=cap(id,label);tile.classList.add(part);tile.title=[id,tile.title].filter(Boolean).join(' · ');shell.append(tile)
  }
  const wheel=E('div');wheel.className='scrollKeys';wheel.append(cap('MWHEELUP','↑ Колесо'),cap('MWHEELDOWN','↓ Колесо'),cap('MOUSE4','M4'),cap('MOUSE5','M5'));$('mouse').replaceChildren(shell,wheel);
- const selected=new Set(activeSets().flatMap(s=>[...s.targets]));$('summary').textContent=(quickMode?'Новых профилей: ':'Выбрано вручную: ')+selected.size+' · Получат исходные общие: '+people().filter(n=>!selected.has(n)&&!data.heroes.has(n)).length+' · Общих назначений будет снято: '+data.abilities.filter(n=>field(n,'Key')).length;
 }
-$('before').onclick=()=>{showOriginal=true;preview()};$('after').onclick=()=>{showOriginal=false;preview()};$('add').onclick=()=>{if(quickMode){quickMode=false}const next=make(sets[0].entries);next.source=sets[0].source;next.open=true;sets.push(next);render();$('sets').lastElementChild.scrollIntoView({block:'center'})};
-$('file').onchange=async e=>{const id=++sequence,file=e.target.files[0];if(!file)return;try{const bytes=await file.arrayBuffer();if(id!==sequence)return;data=readBindings(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));sets=[make(data.abilities)];$('download').disabled=false;sets[0].open=true;loaded=true;showOriginal=false;advancedVisited=false;quickMode=true;step=1;$('outcome').textContent='Общие клавиши способностей будут освобождены в скачанной копии.';quickSet=make(data.abilities);quickSet.targets=new Set(people().filter(n=>!data.heroes.has(n)));hero=people().find(n=>!data.heroes.has(n))||people()[0];$('work').hidden=false;$('status').textContent=file.name;render()}catch(err){loaded=false;step=0;showStep();$('status').textContent=err.message}};
-$('download').onclick=()=>{const result=buildResult(data,activeSets(),roster);const check=readBindings(result);if(roster.some(n=>!check.heroes.has(n))||check.abilities.some(n=>field(n,'Key')))throw Error('Ошибка проверки результата');const u=URL.createObjectURL(new Blob([result]));const a=E('a');a.href=u;a.download='dotakeys_personal.lst';a.click();$('outcome').textContent='Файл подготовлен и передан браузеру для скачивания.';setTimeout(()=>URL.revokeObjectURL(u),2000)};
+$('before').onclick=()=>{showOriginal=true;preview()};$('after').onclick=()=>{showOriginal=false;preview()};$('add').onclick=()=>{if(quickMode){quickMode=false}const next=make(sets[0].entries);next.source=sets[0].source;sets.push(next);recipientSet=next;render();revealRecipients()};
+$('file').onchange=async e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ const id=++sequence;
+ exportText=undefined;
+ $('download').disabled=true;
+ loaded=false;
+ step=0;
+ showStep();
+ try{
+  const bytes=await file.arrayBuffer();
+  if(id!==sequence)return;
+  data=readBindings(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
+  sets=[make(data.abilities)];
+  recipientSet=undefined;
+  loaded=true;
+  showOriginal=false;
+  advancedVisited=false;
+  choosingMode=true;
+  quickMode=true;
+  $('devicePanel').open=true;
+  step=1;
+  $('outcome').textContent='Общие клавиши Cast и Quick Cast будут освобождены в скачанной копии.';
+  quickSet=make(data.abilities);
+  quickSet.targets=new Set(people().filter(n=>!data.heroes.has(n)));
+  hero=people()[0];
+  $('work').hidden=false;
+  $('status').textContent=file.name;
+  render();
+ }catch(err){
+  if(id!==sequence)return;
+  loaded=false;
+  step=0;
+  showStep();
+  $('status').textContent=err.message;
+ }
+};
+let exportText;
+$('download').onclick=()=>{
+ if(exportText===undefined)return;
+ const u=URL.createObjectURL(new Blob([exportText]));
+ const a=E('a');
+ a.href=u;
+ a.download='dotakeys_personal.lst';
+ a.click();
+ $('outcome').textContent='Файл передан браузеру для скачивания.';
+ setTimeout(()=>URL.revokeObjectURL(u),2000);
+};
 
-const stepNames=['Файл','Способности','Скачивание'];
+const stepNames=['Файл','Раскладки','Проверка'];
 function goStep(target){
  step=target;showStep();$('steps').scrollIntoView({block:'start'});
 }
 function showStep(){
  $('steps').hidden=false;
  $('steps').replaceChildren(...stepNames.map((name,i)=>{
-  const b=button((i+1)+' · '+name,()=>goStep(i));b.disabled=i>0&&!loaded;
+  const b=button((i+1)+' · '+name,()=>goStep(i));b.disabled=(i>0&&!loaded)||(i===2&&choosingMode);
   if(i===step)b.setAttribute('aria-current','step');return b
  }));
  $('upload').hidden=step!==0;
 
- $('editing').hidden=step!==1;
+ $('modeChoice').hidden=step!==1||!choosingMode;
+ $('quickCount').textContent='Получателей: '+quickSet.targets.size+' · Одна общая раскладка';
+ $('editing').hidden=step!==1||choosingMode;
  $('finish').hidden=step!==2;
  $('actions').hidden=step===0;
- $('next').hidden=step!==1;
- $('next').textContent='К скачиванию';
- $('modeTitle').textContent=quickMode?'Быстрая установка':'Выборочная установка';
- $('modeHint').textContent=quickMode?'Нужны разные клавиши для разных героев? Создайте отдельные наборы и выберите получателей по портретам.':'Выберите профиль-источник и отметьте героев, которые получат его назначения.';
- $('change').textContent=quickMode?'Расширенные настройки':'Вернуться к быстрой установке';
-
-
+ $('actions').classList.toggle('editingActions',step===1&&quickMode&&!choosingMode);
+ $('editing').dataset.mode=quickMode?'quick':'manual';
+ $('editNext').hidden=step!==1||choosingMode;
+ $('next').textContent='К проверке';
+ $('modeTitle').textContent=quickMode?'Общая раскладка':'Раскладки героев';
+ $('modeHint').textContent=quickMode?(quickSet.targets.size?'Герои без личного профиля ('+quickSet.targets.size+').':'У всех героев уже есть личный профиль.'):'Выберите раскладку и отметьте героев, которые получат её клавиши.';
+ $('change').textContent=quickMode?'Выбрать героев вручную':'Вернуться к быстрой установке';
+ if(step===2)renderExportReview();
+}
+function changedSlots(before,after){
+ const changes=[];
+ slots.forEach((slot,index)=>{
+  for(const [suffix,cast] of castModes){
+   const from=slotBindingLabels(before,slot,suffix);
+   const to=slotBindingLabels(after,slot,suffix);
+   if(from.length===to.length&&from.every((binding,i)=>binding===to[i]))continue;
+   changes.push({
+    label:'Слот '+(index+1)+' · '+cast,
+    from:from.join(' / ')||'Без клавиши',
+    to:to.join(' / ')||'Без клавиши'
+   });
+  }
+ });
+ return changes;
+}
+function changeList(changes){
+ const list=E('ul');
+ list.className='exportChanges';
+ for(const {label,from,to} of changes){
+  const item=E('li');
+  item.append(E('strong',label),E('span','Было: '+from),E('span','Стало: '+to));
+  list.append(item);
+ }
+ return list;
+}
+function renderExportReview(){
+ const host=$('exportReview');
+ const download=$('download');
+ host.replaceChildren();
+ download.disabled=true;
+ exportText=undefined;
+ try{
+  const result=buildResult(data,activeSets(),roster);
+  const parsed=readBindings(result);
+  const heroes=people();
+  verifyResult(data,activeSets(),roster,parsed);
+  const groups=new Map();
+  for(const id of heroes){
+   const changes=changedSlots(data.templates.get(id)??data.abilities,parsed.templates.get(id));
+   if(!changes.length)continue;
+   const signature=JSON.stringify(changes);
+   if(!groups.has(signature))groups.set(signature,{changes,names:[]});
+   groups.get(signature).names.push(nameOf(id));
+  }
+  for(const {changes,names} of groups.values()){
+   const card=E('article');
+   if(names.length===1)card.append(E('h3',names[0]));
+   else{
+    const heroes=E('details');
+    heroes.append(E('summary','Героев с такими изменениями: '+names.length),E('p',names.join(', ')));
+    card.append(heroes);
+   }
+   card.append(changeList(changes));
+   host.append(card);
+  }
+  if(!groups.size)host.append(E('p','Клавиши и режимы в профилях героев совпадают с исходными назначениями.'));
+  const globalChanges=changedSlots(data.abilities,parsed.abilities);
+  if(globalChanges.length){
+   const general=E('details');
+   general.append(E('summary','Снятые общие назначения: '+globalChanges.length),changeList(globalChanges));
+   host.append(general);
+  }
+  const recipients=E('details');
+  recipients.append(E('summary','Получатели раскладок'));
+  activeSets().forEach((set,index)=>{
+   if(set.targets.size)recipients.append(E('p',title(index)+' · '+[...set.targets].map(nameOf).sort().join(', ')));
+  });
+  if(recipients.children.length>1)host.append(recipients);
+  exportText=result;
+  download.disabled=false;
+  $('outcome').textContent='Файл готов к скачиванию.';
+ }catch(err){
+  host.replaceChildren();
+  $('outcome').textContent='Не удалось подготовить файл. '+err.message;
+ }
 }
 $('back').onclick=()=>goStep(step-1);
 $('next').onclick=()=>goStep(step+1);
 // Show the workspace immediately, with empty slots until a profile is opened.
 data=readBindings('"KeyBindings" { "Keys" { } }');
-sets=[make([])];sets[0].open=true;quickSet=make([]);
+sets=[make([])];quickSet=make([]);
 
 $('work').hidden=false;$('download').disabled=true;
 $('status').textContent='Выберите dotakeys_personal.lst для переноса';
