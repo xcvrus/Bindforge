@@ -309,7 +309,7 @@ const RecorderAnalytics = (() => {
     return summarize(session, gapMs, totalDowns, interrupted);
   }
 
-  return {maxBytes, readSession, compareSessions};
+  return {maxBytes, readSession, compareSessions, keyLabel};
 })();
 
 if (typeof module !== 'undefined') module.exports = RecorderAnalytics;

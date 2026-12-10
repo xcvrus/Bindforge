@@ -77,6 +77,15 @@ async function testPage(cdp, tmp) {
     await send('DOM.setFileInputFiles', {files, backendNodeId: opened.params.backendNodeId});
   }
   const cell = id => evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`);
+  const mapKey = id => JSON.stringify(`#activity-map [data-key="${id}"]`);
+  async function selectMapKey(id) {
+    await evaluate(`document.querySelector(${mapKey(id)}).focus()`);
+    assert.equal(await evaluate(`document.activeElement === document.querySelector(${mapKey(id)})`), true);
+    const space = {key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32};
+    await send('Input.dispatchKeyEvent', {type: 'keyDown', text: ' ', ...space});
+    await send('Input.dispatchKeyEvent', {type: 'keyUp', ...space});
+    assert.equal(await evaluate(`document.querySelector(${mapKey(id)}).getAttribute('aria-pressed')`), 'true');
+  }
   const current = resolve(__dirname, 'fixtures/analytics/session-v2.json');
   const legacy = resolve(__dirname, 'fixtures/analytics/session-v1.json');
   const originals = [current, legacy].map(file => readFileSync(file));
@@ -92,6 +101,17 @@ async function testPage(cdp, tmp) {
     assert.match(await cell('quality'), /Запись неполная.*не подтверждена/);
     assert.equal(await cell('chords-rows'), 'Левый Alt + Q1');
   }
+  assert.equal(await evaluate("document.getElementById('activity-map').dataset.mode"), 'single');
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.level`), '5');
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.11')}).dataset.level`), '0');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector(${mapKey('key.10')})).backgroundColor !==
+    getComputedStyle(document.querySelector(${mapKey('key.11')})).backgroundColor`), true);
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.0E')}).offsetWidth >
+    document.querySelector(${mapKey('key.10')}).offsetWidth`), true);
+  await selectMapKey('key.38');
+  assert.equal(await cell('map-details'), 'Левый Alt · Нажатия — 1');
+  await selectMapKey('key.E0.38');
+  assert.equal(await cell('map-details'), 'Правый Alt · Нажатия — 0');
 
   await choose([]);
   assert.equal(await cell('session-name'), 'session-v1.json');
@@ -139,6 +159,7 @@ async function testPage(cdp, tmp) {
   await send('Emulation.setDeviceMetricsOverride', {width: 320, height: 800, deviceScaleFactor: 1, mobile: false});
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.rankings')).display"), 'grid');
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  assert.equal(await evaluate("document.querySelector('.map-scroll').scrollWidth > document.querySelector('.map-scroll').clientWidth"), true);
 
   // Hold a read while a later file finishes to exercise the asynchronous UI state.
   await evaluate(`(() => {
@@ -164,6 +185,11 @@ async function testPage(cdp, tmp) {
   function writeMeasurement(name, sample, activeMs, status) {
     const data = JSON.parse(sample);
     data.keys[0].downs = data.keys[0].completedHolds = 12;
+    if (data.schemaVersion === 1) {
+      data.keys.push({physicalId: 'mouse.button1', downs: 2, completedHolds: 2, interruptedHolds: 0, totalHoldMs: 0, repeatMakes: 0});
+    } else {
+      data.keys.push({physicalId: 'key.E1.3B', downs: 3, completedHolds: 3, interruptedHolds: 0, totalHoldMs: 0});
+    }
     data.activeMs = activeMs;
     data.elapsedMs = data.quality.lastCheckpointOffsetMs = activeMs + 60;
     data.focusGaps = [{startOffsetMs: activeMs, endOffsetMs: activeMs + 60, reason: 'paused'}];
@@ -202,6 +228,15 @@ async function testPage(cdp, tmp) {
   assert.match(await evaluate("document.querySelector('.session-card .recording-quality').textContent"), /Запись неполная/);
   assert.equal(await evaluate("document.querySelector('.session-card:nth-child(2) .recording-quality').textContent"), 'Запись завершена');
   assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+  assert.equal(await evaluate("document.getElementById('activity-map').parentElement.id"), 'compare-map');
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.direction`), 'decrease');
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).querySelector('.map-direction').textContent`), '−');
+  assert.deepEqual(await comparisonRow('keys', 'key.E1.3B'), ['key.E1.3B', '0', '0,0 / мин', '3', '1,5 / мин', '+1,5']);
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.E1.3B')}) === null`), true);
+  await selectMapKey('mouse.button1');
+  assert.match(await cell('map-details'), /^ЛКМ · Первая — 2 .*Разница — −2,0 \/ мин$/);
+  await selectMapKey('key.10');
+  assert.equal(await cell('map-details'), 'Q · Первая — 12 (12,0 / мин) · Вторая — 12 (6,0 / мин) · Разница — −6,0 / мин');
 
   await choose([], 'open-comparison');
   await choose([invalid], 'open-comparison');
@@ -217,6 +252,9 @@ async function testPage(cdp, tmp) {
   assert.equal(await cell('comparison-error'), '');
   assert.equal(await evaluate("document.getElementById('comparison-unavailable').hidden"), false);
   assert.deepEqual(await comparisonRow('keys', 'Q'), ['Q', '12', '12,0 / мин', '0', '—', '—']);
+  assert.equal(await evaluate("document.getElementById('map-legend').hidden && !document.getElementById('map-unavailable').hidden"), true);
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.level`), '0');
+  assert.match(await cell('map-details'), /Вторая — 0 \(частота недоступна\) · Разница недоступна$/);
 
   // Reads in the two slots may finish in either order. Closing cancels a pending second read.
   await evaluate("window.delayedReadName = 'short-v1.json'; window.releaseOldRead = null");
@@ -227,6 +265,8 @@ async function testPage(cdp, tmp) {
   await evaluate('window.releaseOldRead()');
   await until(async () => (await comparisonNames())[1] === 'short-v1.json', 'second slot finishes after first');
   assert.deepEqual(await comparisonRow('keys', 'Q'), ['Q', '12', '6,0 / мин', '12', '12,0 / мин', '+6,0']);
+  assert.equal(await evaluate(`document.querySelector(${mapKey('key.10')}).dataset.direction`), 'increase');
+  assert.match(await cell('map-details'), /Разница — \+6,0 \/ мин$/);
 
   await evaluate("window.delayedReadName = 'zero.json'; window.releaseOldRead = null");
   await choose([zero], 'open-comparison');
@@ -237,6 +277,8 @@ async function testPage(cdp, tmp) {
   assert.equal(await cell('session-name'), 'long-v2.json');
   assert.equal(await cell('comparison-status'), '');
   assert.deepEqual(await comparisonNames(), []);
+  assert.equal(await evaluate("document.getElementById('activity-map').parentElement.id"), 'single-map');
+  assert.equal(await cell('map-details'), 'Q · Нажатия — 12');
   for (const [index, file] of comparisonFiles.entries()) assert.deepEqual(readFileSync(file), savedComparisons[index]);
 
   const storage = await evaluate(`(async () => ({
@@ -270,7 +312,7 @@ async function main() {
       try {
         return readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split(/\s/)[0];
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error;
       }
     }, 'Chromium debugging port');
     const endpoint = `http://127.0.0.1:${port}/json/list`;
@@ -279,7 +321,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T36 and T38: single import, comparison, independent replacement, mobile width and local-only processing passed.');
+    console.log('T36, T38 and T40: import, comparison, keyboard and mouse map, mobile width and local-only processing passed.');
   } finally {
     cdp?.close();
     child.kill();

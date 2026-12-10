@@ -3,6 +3,7 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
 const {maxBytes, readSession, compareSessions} = require('../recorder-analytics.js');
+const {mapReadings} = require('../analytics-map.js');
 
 const v1 = readFileSync(join(__dirname, 'fixtures/analytics/session-v1.json'));
 const v2 = readFileSync(join(__dirname, 'fixtures/analytics/session-v2.json'));
@@ -215,4 +216,46 @@ test('T37: delta rounds only after subtraction and equal changes are ordered by 
   const empty = measuredSession(v2, 1200000, []);
   assert.equal(compareSessions(half, empty).keys[0].delta, -1n);
   assert.equal(compareSessions(empty, half).keys[0].delta, 1n);
+});
+
+test('T39: the map uses one count scale for physical keys and mouse buttons', () => {
+  const session = measuredSession(v2, 60000, [
+    key('key.10', 10), key('key.38', 4), key('key.E0.38', 2),
+    key('mouse.button1', 6), key('key.E1.3B', 100)
+  ]);
+  const map = mapReadings(session.keys);
+  assert.deepEqual(map.get('key.10'), {id: 'key.10', label: 'Q', count: 10, level: 5, direction: 'increase'});
+  assert.equal(map.get('key.38').level, 2);
+  assert.equal(map.get('key.E0.38').level, 1);
+  assert.equal(map.get('mouse.button1').level, 3);
+  assert.equal(map.get('mouse.button5').count, 0);
+  assert.equal(map.get('key.11').level, 0);
+  assert.equal(map.has('key.E1.3B'), false);
+  assert.equal(session.keys.find(row => row.id === 'key.E1.3B').count, 100);
+});
+
+test('T39: comparison map uses the same signed rates and magnitude scale for both directions', () => {
+  const first = measuredSession(v1, 60000, [key('key.10', 12)]);
+  const second = measuredSession(v2, 120000, [key('key.10', 12), key('mouse.button2', 12)]);
+  const map = mapReadings(compareSessions(first, second).keys, {first: true, second: true});
+  assert.equal(map.get('key.10').direction, 'decrease');
+  assert.equal(map.get('mouse.button2').direction, 'increase');
+  assert.equal(map.get('key.10').delta, -60n);
+  assert.equal(map.get('mouse.button2').delta, 60n);
+  assert.equal(map.get('key.10').level, map.get('mouse.button2').level);
+  assert.deepEqual(map.get('key.11'), {
+    firstCount: 0, secondCount: 0, firstRate: 0n, secondRate: 0n, delta: 0n, level: 0, direction: 'neutral'
+  });
+});
+
+test('T39: zero active time suppresses comparison heat without suppressing counts', () => {
+  const first = measuredSession(v2, 0, []);
+  const second = measuredSession(v2, 60000, [key('key.10', 12)]);
+  const map = mapReadings(compareSessions(first, second).keys, {first: false, second: true});
+  assert.equal(map.get('key.10').secondCount, 12);
+  assert.equal(map.get('key.10').secondRate, 120n);
+  assert.equal(map.get('key.10').firstRate, null);
+  assert.equal(map.get('key.10').delta, null);
+  assert.equal(map.get('key.11').firstRate, null);
+  assert.ok([...map.values()].every(row => row.level === 0 && row.direction === 'neutral'));
 });

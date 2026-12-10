@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const {maxBytes, readSession, compareSessions} = RecorderAnalytics;
+  const {maxBytes, readSession, compareSessions, keyLabel} = RecorderAnalytics;
   const element = id => document.getElementById(id);
   const number = new Intl.NumberFormat('ru-RU');
   const seconds = new Intl.NumberFormat('ru-RU', {minimumFractionDigits: 3, maximumFractionDigits: 3});
@@ -16,6 +16,9 @@
   const openFile = element('open-file');
   const openComparison = element('open-comparison');
   const rankings = new Map();
+  const renderMap = AnalyticsMap.mount(element('activity-map'), {
+    keyLabel, count: number.format, rate, signedRate
+  });
 
   function duration(ms) {
     if (ms === 0) return '0 с';
@@ -109,6 +112,7 @@
     const quality = element('quality');
     quality.hidden = data.quality.status === 'complete';
     quality.textContent = quality.hidden ? '' : partialReason(data);
+    renderMap(element('single-map'), data.keys);
     renderRanking('keys', data.keys, singleCells);
     renderRanking('chords', data.chords, singleCells);
     element('session').hidden = false;
@@ -143,8 +147,12 @@
       comparisonCard('Первая сессия', first.session),
       comparisonCard('Вторая сессия', second.session)
     );
-    const {keys, chords} = compareSessions(first.session.data, second.session.data);
-    element('comparison-unavailable').hidden = first.session.data.activeMs > 0 && second.session.data.activeMs > 0;
+    const firstData = first.session.data;
+    const secondData = second.session.data;
+    const {keys, chords} = compareSessions(firstData, secondData);
+    const comparisonTime = {first: firstData.activeMs > 0, second: secondData.activeMs > 0};
+    element('comparison-unavailable').hidden = comparisonTime.first && comparisonTime.second;
+    renderMap(element('compare-map'), keys, comparisonTime);
     renderRanking('compare-keys', keys, comparisonCells);
     renderRanking('compare-chords', chords, comparisonCells);
   }

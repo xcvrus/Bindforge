@@ -7,6 +7,7 @@
   <title>Input Analytics · Bindforge</title>
   <link rel="stylesheet" href="analytics.css">
   <script defer src="recorder-analytics.js"></script>
+  <script defer src="analytics-map.js"></script>
   <script defer src="analytics.js"></script>
 </head>
 <body>
@@ -45,6 +46,7 @@
       </dl>
       <p id="quality" class="notice warning" hidden></p>
       <p class="muted">Указаны физические позиции клавиш и кнопок. В записи может быть ввод из чата.</p>
+      <div id="single-map"></div>
 
       <div class="rankings">
         <section class="ranking" aria-labelledby="keys-title">
@@ -77,6 +79,7 @@
       <p class="muted">В колонках сессий указаны число нажатий и частота за активную минуту. Разница — частота второй сессии минус частота первой до округления.</p>
       <p id="comparison-unavailable" class="muted" hidden>Для сравнения частот нужно положительное активное время в обеих записях.</p>
       <p class="muted">Указаны физические позиции клавиш и кнопок. В записи может быть ввод из чата.</p>
+      <div id="compare-map"></div>
 
       <section class="ranking comparison-ranking" aria-labelledby="compare-keys-title">
         <h3 id="compare-keys-title">Клавиши и кнопки мыши</h3>
@@ -118,6 +121,36 @@
         <p class="recording-quality"></p>
       </div>
     </template>
+    <section id="activity-map" class="activity-map" aria-labelledby="map-title" hidden>
+      <div class="map-header">
+        <h3 id="map-title">Карта клавиатуры и мыши</h3>
+        <a id="map-tables" href="#keys-title">К таблицам</a>
+      </div>
+      <div id="map-legend" class="map-legend muted">
+        <div class="map-count-legend">
+          <span><i class="map-swatch" aria-hidden="true"></i> 0 нажатий</span>
+          <span><i class="map-swatch map-swatch-low" aria-hidden="true"></i> Меньше</span>
+          <span><i class="map-swatch map-swatch-high" aria-hidden="true"></i> Больше</span>
+        </div>
+        <div class="map-delta-legend">
+          <span><i class="map-swatch map-swatch-down" aria-hidden="true"></i> − Снижение</span>
+          <span><i class="map-swatch" aria-hidden="true"></i> 0 Без изменений</span>
+          <span><i class="map-swatch map-swatch-high" aria-hidden="true"></i> + Рост</span>
+        </div>
+      </div>
+      <p id="map-unavailable" class="muted" hidden>При нулевом активном времени подсветка разницы недоступна.</p>
+      <p id="map-details" role="status"></p>
+      <div class="map-devices">
+        <div class="map-scroll" role="region" aria-label="Клавиатура без цифрового блока" tabindex="0">
+          <div id="map-keyboard" class="map-keyboard"></div>
+        </div>
+        <div class="map-mouse-panel" role="group" aria-labelledby="map-mouse-title">
+          <h4 id="map-mouse-title">Мышь</h4>
+          <div id="map-mouse" class="map-mouse"></div>
+        </div>
+      </div>
+      <p class="map-hint muted">Остальные коды и сочетания доступны в таблицах.</p>
+    </section>
   </main>
 </body>
 </html>
