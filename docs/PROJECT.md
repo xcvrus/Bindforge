@@ -33,7 +33,7 @@ Bindforge — Personal Game Input Analysis. «Adapt the game to your hands». И
 
 ## 4. Архитектура
 
-Вариант A согласован владельцем 09.12.2026. Recorder использует C# и Win32 Raw Input. Игрок отдельно включает сбор и сохраняет JSON. См. [контракт Recorder](RECORDER_CONTRACT.md) и [инструкцию запуска](../recorder/README.md). Черновики Sprint 00 — [архитектура](ARCHITECTURE.md) и [модель приватности](SECURITY.md).
+Вариант A согласован владельцем 09.12.2026. Recorder использует C# и Win32 Raw Input. Игрок отдельно включает сбор и сохраняет JSON. См. [контракт Recorder](RECORDER_CONTRACT.md) и [инструкцию запуска](../recorder/README.md). Черновики Sprint 00 — [архитектура](ARCHITECTURE.md) и [модель приватности](SECURITY.md). Статус гайда v0.10 — одобрен для закрытого тестирования.
 
 В текущем репозитории статический сайт находится в корне. `index.html` открывает редактор, `app.js` управляет его состоянием, `transfer.js` разбирает конфигурацию и готовит экспорт. Гайд открывается через `guide.html` и использует `guide.css` и `guide.js`. Регрессионные тесты запускаются командой `node --test`.
 
