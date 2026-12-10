@@ -1,3 +1,22 @@
+// Keep the existing capture spelling for new assignments. Imported values are kept verbatim.
+function normalizeKeyCode(key) {
+ const code = key?.toUpperCase() ?? '';
+ if (code === 'PGUP') return 'PAGEUP';
+ if (code === 'PGDN') return 'PAGEDOWN';
+ return code;
+}
+
+const browserKeyCodes = {
+ Space:'SPACE', Backquote:'`', ArrowUp:'UPARROW', ArrowDown:'DOWNARROW',
+ ArrowLeft:'LEFTARROW', ArrowRight:'RIGHTARROW', Backslash:'\\',
+ Minus:'-', Equal:'=', BracketLeft:'[', BracketRight:']',
+ Semicolon:';', Quote:"'", Comma:',', Period:'.', Slash:'/'
+};
+
+function capturedKeyCode(code) {
+ return normalizeKeyCode(browserKeyCodes[code] ?? code.replace(/^(Key|Digit)/,''));
+}
+
 const KEY_ROWS=[
  [{id:'ESCAPE',label:'ESC'},{gap:.45},{id:'F1',label:'F1'},{id:'F2',label:'F2'},{id:'F3',label:'F3'},{id:'F4',label:'F4'},{id:'F5',label:'F5'},{id:'F6',label:'F6'},{id:'F7',label:'F7'},{id:'F8',label:'F8'},{id:'F9',label:'F9'},{id:'F10',label:'F10'},{id:'F11',label:'F11'},{id:'F12',label:'F12'},{id:'PRTSC',label:'PRT'},{id:'DEL',label:'DEL'},{id:'LIGHT',label:'☼'}],
  [{id:'`',label:'`'},{id:'1',label:'1'},{id:'2',label:'2'},{id:'3',label:'3'},{id:'4',label:'4'},{id:'5',label:'5'},{id:'6',label:'6'},{id:'7',label:'7'},{id:'8',label:'8'},{id:'9',label:'9'},{id:'0',label:'0'},{id:'-',label:'-'},{id:'=',label:'='},{id:'BACKSPACE',label:'⌫',w:2},{gap:.45},{id:'PGUP',label:'PGUP'}],

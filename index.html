@@ -55,5 +55,13 @@
   </div>
 </main>
 <dialog id="heroDialog" aria-labelledby="dialogTitle"><div class="dialogBar"><h2 id="dialogTitle">Герой для предпросмотра</h2><button id="closeHeroDialog">Закрыть</button></div><div id="previewGrid"></div></dialog>
+<dialog id="sourceDialog" aria-labelledby="sourceDialogTitle" aria-describedby="sourceDialogText">
+  <h2 id="sourceDialogTitle">Заменить назначения?</h2>
+  <p id="sourceDialogText">Назначения выбранного источника заменят ручные правки в этой раскладке.</p>
+  <form method="dialog">
+    <button autofocus>Оставить правки</button>
+    <button id="sourceReplace" type="button">Заменить назначения</button>
+  </form>
+</dialog>
 <script src="heroes.js"></script><script src="keyboard.js"></script><script src="icons.js"></script><script src="transfer.js"></script><script src="app.js"></script>
 </body></html>

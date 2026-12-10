@@ -1,7 +1,7 @@
 const aliases={antimage:'Anti-Mage',rattletrap:'Clockwerk',shredder:'Timbersaw',necrolyte:'Necrophos',skeleton_king:'Wraith King',furion:"Nature’s Prophet",zuus:'Zeus',wisp:'Io',nevermore:'Shadow Fiend',abyssal_underlord:'Underlord',obsidian_destroyer:'Outworld Destroyer',magnataur:'Magnus',windrunner:'Windranger',doom_bringer:'Doom',centaur:'Centaur Warrunner',queenofpain:'Queen of Pain',life_stealer:'Lifestealer',vengefulspirit:'Vengeful Spirit'};
 const nameOf=n=>aliases[n]||n.split('_').map(s=>s[0].toUpperCase()+s.slice(1)).join(' ');
 const field=(entry,name)=>entry.children.find(n=>n.name===name)?.value;
-const combo=n=>[field(n,'Modifier'),field(n,'Key')].filter(Boolean).join('+');
+const combo=n=>[field(n,'Modifier'),normalizeKeyCode(field(n,'Key'))].filter(Boolean).join('+');
 const $=id=>document.getElementById(id), E=(tag,text='')=>Object.assign(document.createElement(tag),{textContent:text});
 const slots=['Primary1','Primary2','Primary3','Secondary1','Secondary2','Ultimate'];
 let data,sets=[],hero='chen',sequence=0;
@@ -49,7 +49,7 @@ function edit(s,name,changes){
 function assignKey(s,slot,variant,key,modifier){
  const name='Ability'+slot;
  const other=s.entries.find(entry=>entry.name===(variant?name:name+'QuickCast'));
- if(!quickMode&&key&&other&&field(other,'Key')?.toUpperCase()===key.toUpperCase()
+ if(!quickMode&&key&&other&&normalizeKeyCode(field(other,'Key'))===normalizeKeyCode(key)
     &&(field(other,'Modifier')||'').toUpperCase()===modifier.toUpperCase()){
   updateEntry(s,other.name,{Key:'',Modifier:''});
  }
@@ -58,7 +58,8 @@ function assignKey(s,slot,variant,key,modifier){
 function capture(b,save){if(!loaded){$('file').click();return}b.textContent='Нажмите…';b.focus();b.onblur=render;
  function finish(key,mod){b.onblur=null;b.onkeydown=null;b.onpointerdown=null;b.onwheel=null;save(key,mod)}
  b.onkeydown=e=>{e.preventDefault();if(e.key==='Escape'){b.onblur=null;render();return}if(['Alt','Shift','Control','Meta'].includes(e.key))return;
- const k=({Space:'SPACE',Backquote:'`',ArrowUp:'UPARROW',ArrowDown:'DOWNARROW',ArrowLeft:'LEFTARROW',ArrowRight:'RIGHTARROW',Backslash:'\\',Minus:'-',Equal:'=',BracketLeft:'[',BracketRight:']',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/'}[e.code]||e.code.replace(/^(Key|Digit)/,'').toUpperCase());finish(['Delete','Backspace'].includes(e.key)?'':k,e.altKey?'ALT':'')};
+ const key=['Delete','Backspace'].includes(e.key)?'':capturedKeyCode(e.code);
+ finish(key,e.altKey?'ALT':'')};
  b.onpointerdown=e=>{e.preventDefault();finish('MOUSE'+([1,3,2,4,5][e.button]||1),e.altKey?'ALT':'')};b.onwheel=e=>{e.preventDefault();finish(e.deltaY<0?'MWHEELUP':'MWHEELDOWN',e.altKey?'ALT':'')};
 }
 let quickMode=true,quickSet,loaded=false,step=0,choosingMode=false;
@@ -89,9 +90,43 @@ function revealRecipients(){
  picker.scrollIntoView({block:'nearest'});
  picker.querySelector('input').focus({preventScroll:true});
 }
+function sourceEntries(id){
+ return data.templates.get(id)??data.abilities;
+}
+function hasSourceEdits(group){
+ const originals=sourceEntries(group.source);
+ if(group.entries.length!==originals.length)return true;
+ const byName=new Map(originals.map(entry=>[entry.name,entry]));
+ return group.entries.some(entry=>{
+  const original=byName.get(entry.name);
+  return !original||['Key','Modifier','Mode'].some(name=>field(entry,name)!==field(original,name));
+ });
+}
 function applySource(group,id){
- group.source=id;group.entries=[...(data.templates.get(id)||data.abilities)];
- group.sourceOpen=false;render()
+ function finish(){
+  group.sourceOpen=false;
+  render();
+  $('sets').querySelector('.routeTabs button')?.focus({preventScroll:true});
+ }
+ function replace(){
+  group.source=id;
+  group.entries=[...sourceEntries(id)];
+  finish();
+ }
+ if(group.source===id){
+  finish();
+  return;
+ }
+ if(!hasSourceEdits(group)){
+  replace();
+  return;
+ }
+ const dialog=$('sourceDialog');
+ $('sourceReplace').onclick=()=>{
+  dialog.close();
+  replace();
+ };
+ dialog.showModal();
 }
 function attributeGrid(host,group=null,choosing=false,query=''){
  const search=E('input');search.type='search';search.placeholder='Найти героя';search.setAttribute('aria-label','Найти героя');
@@ -199,7 +234,7 @@ function render(){
  box.append(head);
  const deck=E('div');
  deck.className='slots';
- const sourceEntries=data.templates.get(s.source)??data.abilities;
+ const originals=sourceEntries(s.source);
  for(const [index,slot] of slots.entries()){
   const cell=E('div');
   cell.className='slot';
@@ -210,7 +245,7 @@ function render(){
   for(const [suffix,cast] of castModes){
    const name='Ability'+slot+suffix;
    const entry=s.entries.find(n=>n.name===name);
-   const original=sourceEntries.find(n=>n.name===name);
+   const original=originals.find(n=>n.name===name);
    const value=entry&&field(entry,'Key')?combo(entry):'';
    const row=E('div');
    row.className='slotBinding';
@@ -297,7 +332,7 @@ function renderDeviceMap(shown,previewHero){
   const key=field(entry,'Key');
   const modifier=(field(entry,'Modifier')||'').toUpperCase();
   if(!key||(modifier&&!allowAlt))return;
-  const code=modifier+key.toUpperCase();
+  const code=modifier+normalizeKeyCode(key);
   if(!bindings.has(code))bindings.set(code,[]);
   bindings.get(code).push(entry);
  };
@@ -308,7 +343,7 @@ function renderDeviceMap(shown,previewHero){
  function cap(k,label=k){const c=E('span');c.append(E('b',label));c.className='cap';const hints=[];for(const mod of ['','ALT']){const ns=bindings.get(mod+k)||[];if(!ns.length)continue;c.classList.add(mod?'alternate':'ordinary');if(mod){const badge=E('span','Alt');badge.className='altLabel';c.append(badge)}hints.push((mod?'Alt+':'')+k+' · '+ns.map(n=>{const i=slots.findIndex(slot=>n.name.startsWith('Ability'+slot));if(i<0)return n.name;const quick=n.name.endsWith('QuickCast');const trigger=field(n,'Mode');return 'Слот '+(i+1)+' · '+(quick?'Quick Cast · '+(trigger==='1'?'при нажатии':trigger==='2'?'при отпускании':'режим из файла'):'Обычный каст')}).join(', '));const j=slots.findIndex(id=>ns.some(n=>n.name.startsWith('Ability'+id)));if(j<0)continue;const mark=E('em',String(j+1));mark.className=mod?'alt':'';c.append(mark);const im=abilityIcon(previewHero,j);if(!im)continue;im.className=mod?'alt':'';im.onload=()=>mark.hidden=true;im.onerror=()=>im.remove();c.append(im)}c.title=hints.join('\n');if(k==='SPACE')c.style.flex=5;return c}
  $('map').replaceChildren(...KEY_ROWS.map(row=>{
   const line=E('div');line.className='row';
-  for(const key of row){if(key.gap)continue;const tile=cap(key.id,key.id==='LIGHT'?'RGB':key.label);if(/^(ESCAPE|[LR](CTRL|WIN|SHIFT)|PRTSC|LIGHT|FN)$/.test(key.id))tile.classList.add('systemKey');tile.style.flex=String(key.gap||key.w||1);line.append(tile)}
+  for(const key of row){if(key.gap)continue;const tile=cap(normalizeKeyCode(key.id),key.id==='LIGHT'?'RGB':key.label);if(/^(ESCAPE|[LR](CTRL|WIN|SHIFT)|PRTSC|LIGHT|FN)$/.test(key.id))tile.classList.add('systemKey');tile.style.flex=String(key.gap||key.w||1);line.append(tile)}
   return line;
  }));
  const shell=E('div');shell.className='mouseShell';
@@ -322,6 +357,7 @@ $('file').onchange=async e=>{
  const file=e.target.files[0];
  if(!file)return;
  const id=++sequence;
+ if($('sourceDialog').open)$('sourceDialog').close();
  exportText=undefined;
  $('download').disabled=true;
  loaded=false;
@@ -419,6 +455,68 @@ function changeList(changes){
  }
  return list;
 }
+function appendUnitBindingReview(host, parsed){
+ const readCombination=entry=>{
+  if(!entry.children)return;
+  const keys=entry.children.filter(node=>node.name==='Key');
+  const modifiers=entry.children.filter(node=>node.name==='Modifier');
+  if(keys.length!==1||!keys[0].value||modifiers.length>1||modifiers[0]?.children)return;
+  const key=normalizeKeyCode(keys[0].value);
+  const modifier=(modifiers[0]?.value??'').toUpperCase();
+  return {id:JSON.stringify([modifier,key]),label:[modifier==='ALT'?'Alt':modifier,key].filter(Boolean).join('+')};
+ };
+ const groups=new Map();
+ for(const entry of parsed.keys.children){
+  if(!/^ControlGroup\d+$/.test(entry.name))continue;
+  const binding=readCombination(entry);
+  if(!binding)continue;
+  if(!groups.has(binding.id))groups.set(binding.id,new Set());
+  groups.get(binding.id).add(entry.name);
+ }
+ const details=E('details');
+ const summary=E('summary');
+ details.append(summary,E('p','Эти записи сохраняются при переносе. Если назначишь ту же клавишу группе в Dota 2, проверь действие при выборе юнита.'));
+ let matches=0;
+ for(const [id,title] of [['npc_dota_courier','Курьер'],['npc_dota_neutral_default','Блок neutral_default']]){
+  for(const unit of parsed.units?.children??[]){
+   if(unit.name!==id||!unit.children)continue;
+   const list=E('ul');
+   for(const entry of unit.children){
+    const ability=abilityName.exec(entry.name);
+    if(!ability)continue;
+    const binding=readCombination(entry);
+    if(!binding)continue;
+    const suffix=ability[2];
+    const type=suffix==='QuickCast'?'Quick Cast':suffix??'Обычный каст';
+    const mode=field(entry,'Mode');
+    let trigger='';
+    if(suffix==='QuickCast'){
+     trigger=mode==='1'?' · при нажатии':mode==='2'?' · при отпускании':' · режим из файла';
+    }
+    const matching=groups.get(binding.id);
+    if(matching)matches++;
+    const item=E('li',binding.label+' · '+type+trigger+(mode===undefined?'':' · Mode='+mode));
+    item.append(
+     E('p',matching
+      ? 'Совпадение с группой в файле · '+[...matching].map(name=>'Keys/'+name).join(', ')
+      : 'Группа на это сочетание в файле не указана.'),
+     E('code','Units/'+id+'/'+entry.name)
+    );
+    list.append(item);
+   }
+   if(list.children.length){
+    details.append(E('h3',title));
+    if(id==='npc_dota_neutral_default'){
+     details.append(E('p','Область действия этого блока ещё проверяется.'));
+    }
+    details.append(list);
+   }
+  }
+ }
+ if(details.children.length===2)return;
+ summary.textContent='Назначения курьера и юнитов в экспорте'+(matches?' · Совпадений с группами: '+matches:'');
+ host.append(details);
+}
 function renderExportReview(){
  const host=$('exportReview');
  const download=$('download');
@@ -456,6 +554,7 @@ function renderExportReview(){
    general.append(E('summary','Снятые общие назначения: '+globalChanges.length),changeList(globalChanges));
    host.append(general);
   }
+  appendUnitBindingReview(host,parsed);
   const recipients=E('details');
   recipients.append(E('summary','Получатели раскладок'));
   activeSets().forEach((set,index)=>{

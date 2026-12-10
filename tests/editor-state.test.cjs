@@ -1,0 +1,175 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function createEditor() {
+  const element = tagName => ({
+    tagName,
+    children: [],
+    dataset: {},
+    classList: { add() {}, toggle() {} },
+    style: {},
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+    querySelector() { return null; },
+    setAttribute() {},
+    scrollIntoView() {},
+    showModal() { this.open = true; },
+    close() { this.open = false; }
+  });
+  const elements = new Map();
+  const getElementById = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const editor = vm.createContext({
+    TextDecoder,
+    roster: ['axe', 'chen'],
+    abilitiesByHero: {},
+    document: { getElementById, createElement: element, querySelectorAll: () => [] }
+  });
+  const run = script => vm.runInContext(script, editor);
+  for (const file of ['keyboard.js', 'transfer.js', 'app.js']) {
+    run(fs.readFileSync(require.resolve('../' + file), 'utf8'));
+  }
+  const load = (name, read) => getElementById('file').onchange({
+    target: { files: [{ name, arrayBuffer: read }] }
+  });
+  return { run, load, element: getElementById };
+}
+
+function configuration(key) {
+  return new TextEncoder().encode(
+    '"KeyBindings" { "Keys" { "AbilityPrimary1" { "Key" "' + key + '" } } }'
+  );
+}
+
+test('T32: export review distinguishes stored unit and group assignments by full combination', async () => {
+  const { run, load, element } = createEditor();
+  const source = `"KeyBindings" {
+    "Keys" {
+      "AbilityPrimary1" { "Key" "Q" }
+      "ControlGroup1" { "Key" "q" }
+      "ControlGroup2" { "Key" "PGUP" "Modifier" "alt" }
+      "ShopTabConsumables" { "Key" "W" }
+    }
+    "Units" {
+      "npc_dota_courier" {
+        "AbilityPrimary1QuickCast" { "Key" "Q" "Mode" "-1" }
+        "AbilityPrimary1AutoCastAlternate2" { "Key" "q" "Modifier" "ALT" }
+        "AbilityPrimary2" { "Key" "W" }
+        "AbilityUltimate" { "Mode" "0" }
+      }
+      "npc_dota_neutral_default" {
+        "AbilityPrimary1QuickCast" { "Key" "PAGEUP" "Modifier" "ALT" "Mode" "2" }
+      }
+      "npc_dota_hero_axe" { "AbilityPrimary1" { "Key" "Q" } }
+    }
+  }`;
+  await load('units.lst', async () => new TextEncoder().encode(source));
+  element('chooseQuick').onclick();
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled, false);
+
+  const section = element('exportReview').children.find(child =>
+    child.children[0]?.textContent?.startsWith('Назначения курьера'));
+  assert.match(section.children[0].textContent, /Совпадений с группами: 2/);
+  const unitRows = section.children.filter(child => child.tagName === 'ul')
+    .flatMap(list => list.children);
+  assert.equal(unitRows.length, 4);
+  assert.match(unitRows[0].textContent, /Q · Quick Cast · режим из файла · Mode=-1/);
+  assert.match(unitRows[0].children[0].textContent, /Keys\/ControlGroup1/);
+  assert.match(unitRows[1].textContent, /Alt\+Q · AutoCastAlternate2/);
+  assert.match(unitRows[1].children[0].textContent, /не указана/);
+  assert.match(unitRows[2].children[0].textContent, /не указана/);
+  assert.match(unitRows[3].textContent, /Alt\+PAGEUP · Quick Cast · при отпускании/);
+  assert.match(unitRows[3].children[0].textContent, /Keys\/ControlGroup2/);
+  assert.match(unitRows[3].children[1].textContent, /Units\/npc_dota_neutral_default\/AbilityPrimary1QuickCast/);
+
+  const result = run('exportText');
+  for (const id of ['npc_dota_courier', 'npc_dota_neutral_default']) {
+    const raw = text => run(`readBindings(${JSON.stringify(text)}).units.children.find(node=>node.name===${JSON.stringify(id)})`);
+    const before = raw(source), after = raw(result);
+    assert.equal(result.slice(after.start, after.end), source.slice(before.start, before.end));
+  }
+});
+
+for (const outcome of ['success', 'failure']) {
+  test('T06: stale read ' + outcome + ' keeps the newer editor and export intact', async () => {
+    const { run, load, element } = createEditor();
+    const previous = Promise.withResolvers();
+    const pending = load('previous.lst', () => previous.promise);
+    await load('current.lst', async () => configuration('W'));
+
+    element('chooseQuick').onclick();
+    run("assignKey(quickSet, 'Primary1', '', 'E', '')");
+    element('steps').children[2].onclick();
+    const exportBefore = run('exportText');
+    assert.equal(element('download').disabled, false);
+    assert.equal(run("field(readBindings(exportText).templates.get('axe')[0], 'Key')"), 'E');
+
+    if (outcome === 'success') previous.resolve(configuration('Q'));
+    else previous.reject(new Error('Late read failure'));
+    await pending;
+
+    assert.equal(element('status').textContent, 'current.lst');
+    assert.equal(element('finish').hidden, false);
+    assert.equal(element('download').disabled, false);
+    assert.equal(run("field(data.abilities[0], 'Key')"), 'W');
+    assert.equal(run("field(quickSet.entries[0], 'Key')"), 'E');
+    assert.equal(run('exportText'), exportBefore);
+  });
+}
+
+test('T06: a current read failure invalidates the previous export', async () => {
+  const { run, load, element } = createEditor();
+  await load('current.lst', async () => configuration('W'));
+  element('chooseQuick').onclick();
+  element('steps').children[2].onclick();
+  assert.equal(element('download').disabled, false);
+
+  const failed = Promise.withResolvers();
+  const pending = load('unreadable.lst', () => failed.promise);
+  assert.equal(element('download').disabled, true);
+  assert.equal(run('exportText'), undefined);
+  failed.reject(new Error('Current read failure'));
+  await pending;
+
+  assert.equal(element('status').textContent, 'Current read failure');
+  assert.equal(element('steps').children[2].disabled, true);
+});
+
+test('T10: changing sources protects manual edits and keeps recipients and preview', async () => {
+  const { run, load, element } = createEditor();
+  const source = '"KeyBindings" { "Keys" { "AbilityPrimary1" { "Key" "Q" } } '
+    + '"Units" { "npc_dota_hero_axe" { "AbilityPrimary1" { "Key" "A" } } } }';
+  await load('sources.lst', async () => new TextEncoder().encode(source));
+  const key = () => run("field(quickSet.entries[0], 'Key')");
+  const dialog = element('sourceDialog');
+
+  run("applySource(quickSet, 'axe')");
+  assert.equal(key(), 'A');
+  assert.ok(!dialog.open);
+  run("updateEntry(quickSet, 'AbilityPrimary1', {Key:'W'})");
+  run("applySource(quickSet, 'axe')");
+  assert.equal(key(), 'W');
+  assert.ok(!dialog.open);
+
+  run("applySource(quickSet, '')");
+  assert.equal(dialog.open, true);
+  dialog.close();
+  assert.equal(key(), 'W');
+  assert.equal(run('quickSet.source'), 'axe');
+
+  run("applySource(quickSet, '')");
+  element('sourceReplace').onclick();
+  assert.equal(key(), 'Q');
+  assert.equal(run('quickSet.source'), '');
+  assert.equal(run("hero === 'axe' && quickSet.targets.size === 1 && quickSet.targets.has('chen')"), true);
+
+  run("updateEntry(quickSet, 'AbilityPrimary1', {Key:'W'}); updateEntry(quickSet, 'AbilityPrimary1', {Key:'Q'})");
+  run("applySource(quickSet, 'axe')");
+  assert.equal(key(), 'A');
+  assert.equal(dialog.open, false);
+});
