@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Input Analytics · Bindforge</title>
+  <link rel="stylesheet" href="analytics.css">
+  <script defer src="recorder-analytics.js"></script>
+  <script defer src="analytics.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="page-width"><a href="index.html">◈ Bindforge</a></div>
+  </header>
+  <main class="page-width">
+    <div class="intro">
+      <div>
+        <h1>Input Analytics</h1>
+        <p>Откройте JSON Recorder, чтобы увидеть статистику ввода за одну сессию Dota 2.</p>
+        <p class="muted" id="local-note">Файл обрабатывается локально в браузере.</p>
+      </div>
+      <button id="open-file" class="primary" type="button" aria-describedby="local-note">Открыть JSON</button>
+      <input id="session-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p id="import-status" class="muted" role="status"></p>
+    <p id="import-error" class="notice error" role="alert"></p>
+
+    <section id="session" aria-labelledby="session-title" hidden>
+      <div class="session-heading">
+        <h2 id="session-title">Сводка сессии</h2>
+        <p id="session-name" class="muted"></p>
+      </div>
+      <dl class="metrics">
+        <div><dt>Активное время</dt><dd id="active-time"></dd></div>
+        <div><dt>Физические нажатия</dt><dd id="total-downs"></dd></div>
+        <div><dt>Нажатия за активную минуту</dt><dd id="rate"></dd></div>
+        <div><dt>Пропуски записи</dt><dd id="gaps"></dd><dd id="gap-time" class="muted detail"></dd></div>
+      </dl>
+      <p id="quality" class="notice warning" hidden></p>
+      <p class="muted">Указаны физические позиции клавиш и кнопок. В записи может быть ввод из чата.</p>
+
+      <div class="rankings">
+        <section class="ranking" aria-labelledby="keys-title">
+          <h3 id="keys-title">Клавиши и кнопки мыши</h3>
+          <p id="keys-empty" class="muted" hidden>В записи нет нажатий клавиш и кнопок мыши.</p>
+          <table id="keys-table" aria-labelledby="keys-title" hidden>
+            <thead><tr><th scope="col">Клавиша или кнопка</th><th scope="col">Нажатия</th></tr></thead>
+            <tbody id="keys-rows"></tbody>
+          </table>
+          <button id="keys-more" class="more" type="button" hidden>Показать ещё</button>
+        </section>
+        <section class="ranking" aria-labelledby="chords-title">
+          <h3 id="chords-title">Сочетания</h3>
+          <p id="chords-empty" class="muted" hidden>В записи нет сочетаний с модификаторами.</p>
+          <table id="chords-table" aria-labelledby="chords-title" hidden>
+            <thead><tr><th scope="col">Сочетание</th><th scope="col">Срабатывания</th></tr></thead>
+            <tbody id="chords-rows"></tbody>
+          </table>
+          <button id="chords-more" class="more" type="button" hidden>Показать ещё</button>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

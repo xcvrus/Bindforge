@@ -1,0 +1,162 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {test} = require('node:test');
+const {maxBytes, readSession} = require('../recorder-analytics.js');
+
+const v1 = readFileSync(join(__dirname, 'fixtures/analytics/session-v1.json'));
+const v2 = readFileSync(join(__dirname, 'fixtures/analytics/session-v2.json'));
+const decode = session => readSession(Buffer.from(JSON.stringify(session)));
+const example = () => JSON.parse(v2);
+const key = (physicalId, downs = 1) => ({
+  physicalId, downs, completedHolds: downs, interruptedHolds: 0, totalHoldMs: 0
+});
+
+test('T33: v1 and v2 have identical analytics without double-counting repeats or chords', () => {
+  for (const file of [v1, v2]) {
+    const data = readSession(file);
+    assert.equal(data.activeMs, 440);
+    assert.equal(data.totalDowns, 2n);
+    assert.equal(data.rateTenths, 2727n);
+    assert.equal(data.gapMs, 60);
+    assert.equal(data.gapCount, 3);
+    assert.equal(data.quality.status, 'partial');
+    assert.equal(data.quality.failureCode, null);
+    assert.deepEqual(data.keys.map(row => [row.label, row.count]), [['Q', 1], ['Левый Alt', 1]]);
+    assert.deepEqual(data.chords.map(row => [row.label, row.count]), [['Левый Alt + Q', 1]]);
+  }
+  const legacy = JSON.parse(v1);
+  legacy.recorderVersion = '0.1.0';
+  legacy.keys[0].repeatMakes = 400;
+  assert.equal(decode(legacy).totalDowns, 2n);
+});
+
+test('T34: recovery, zero active time and a clean session without presses', () => {
+  for (const file of [v1, v2]) {
+    const session = JSON.parse(file);
+    session.endedUtc = null;
+    session.quality.crashRecovered = true;
+    session.keys[0].completedHolds = 0;
+    session.keys[0].totalHoldMs = 0;
+    session.keys[0].interruptedHolds = 1;
+    const data = decode(session);
+    assert.equal(data.quality.crashRecovered, true);
+    assert.equal(data.interrupted, true);
+    assert.equal(data.totalDowns, 2n);
+  }
+  const empty = example();
+  empty.keys = [];
+  empty.chords = [];
+  empty.quality.focusUncertain = 0;
+  empty.quality.status = 'complete';
+  assert.equal(decode(empty).rateTenths, 0n);
+  assert.equal(decode(empty).gapCount, 3);
+  empty.activeMs = 0;
+  empty.focusGaps = [{startOffsetMs: 0, endOffsetMs: 500, reason: 'paused'}];
+  empty.quality.status = 'partial';
+  empty.quality.failureCode = 'NO_CONFIRMED_INPUT';
+  assert.equal(decode(empty).rateTenths, null);
+});
+
+test('T34: physical labels, left and right modifiers, and stable ranking', () => {
+  const session = example();
+  session.keys = ['key.E1.3B', 'key.E0.38', 'key.38', 'key.10'].map(id => key(id));
+  session.keys.push(key('mouse.button1', 2));
+  session.chords = [
+    {physicalId: 'mouse.button1', modifiers: ['key.E0.38'], count: 1},
+    {physicalId: 'mouse.button1', modifiers: ['key.38'], count: 1}
+  ];
+  const data = decode(session);
+  assert.deepEqual(data.keys.map(row => row.label), ['ЛКМ', 'Q', 'Левый Alt', 'Правый Alt', 'key.E1.3B']);
+  assert.deepEqual(data.chords.map(row => row.label), ['Левый Alt + ЛКМ', 'Правый Alt + ЛКМ']);
+});
+
+test('T34: totals and rate rounding use exact arithmetic', () => {
+  const session = example();
+  const count = Number.MAX_SAFE_INTEGER;
+  session.keys = [key('key.10', count), key('key.38', count)];
+  assert.equal(decode(session).totalDowns, 2n * BigInt(count));
+  session.keys = [key('key.10'), key('key.38')];
+  session.activeMs = session.elapsedMs = session.quality.lastCheckpointOffsetMs = 96000;
+  session.focusGaps = [];
+  assert.equal(decode(session).rateTenths, 13n);
+});
+
+test('T35: malformed JSON, UTF-8, unknown versions and size limit', () => {
+  assert.throws(() => readSession(v2.subarray(0, -20)), /корректный объект JSON/);
+  assert.throws(() => readSession(Buffer.from([0xc3, 0x28])), /UTF-8/);
+  assert.throws(() => readSession(Buffer.alloc(maxBytes + 1)), /16 МиБ/);
+  assert.throws(() => decode({...example(), schemaVersion: 3}), /поддерживаются JSON v1 и v2/i);
+  assert.throws(() => decode({...example(), schemaVersion: '2'}), /целая версия/);
+  const full = Buffer.alloc(maxBytes, ' ');
+  v2.copy(full);
+  assert.equal(readSession(full).totalDowns, 2n);
+});
+
+test('T35: duplicate raw names, including escaped and nested names', () => {
+  const text = v2.toString();
+  for (const input of [
+    text.replace('"activeMs": 440', '"activeMs": 440, "activeMs": 440'),
+    text.replace('"activeMs": 440', '"activeMs": 440, "\\u0061ctiveMs": 440'),
+    text.replace('"count": 1', '"count": 1, "count": 1'),
+    text.replace('"schemaVersion": 2', '"schemaVersion": 1, "schemaVersion": 2')
+  ]) {
+    assert.throws(() => readSession(Buffer.from(input)), /повторяется имя поля/);
+  }
+});
+
+test('T35: v1/v2 shape and lexical integers', () => {
+  const legacy = JSON.parse(v1);
+  delete legacy.keys[0].repeatMakes;
+  assert.throws(() => decode(legacy), /поля keys/);
+  const current = example();
+  current.keys[0].repeatMakes = 0;
+  assert.throws(() => decode(current), /поля keys/);
+  assert.throws(() => decode({...example(), extra: true}), /поля сессии/);
+  assert.throws(() => decode({...example(), keys: {}}), /типы полей/);
+  assert.throws(() => decode({...example(), wheel: [0, 0, -1, 0]}), /типы полей/);
+  const fractional = v2.toString().replace('"downs": 1', '"downs": 1.00000000000000001');
+  assert.throws(() => readSession(Buffer.from(fractional)), /целыми числами/);
+});
+
+test('T35: UTC requires a real date and permits repository v2 timestamp precision', () => {
+  for (const startedUtc of [
+    '2026-02-29T12:00:00Z', '2026-04-31T12:00:00Z', '2026-12-09T24:00:00Z',
+    '2026-12-09T12:00:00+00:00', '2026-12-09T12:00:00.00000000Z', '2026-12-09T12:00:00Z\n'
+  ]) {
+    assert.throws(() => decode({...example(), startedUtc}), /метаданные/);
+  }
+  assert.equal(decode({...example(), startedUtc: '2024-02-29T12:00:00.1234567Z'}).activeMs, 440);
+});
+
+test('T35: gap, holds, chord and quality inconsistencies are rejected', () => {
+  const mutations = [
+    [s => s.focusGaps[2].startOffsetMs--, /интервал/],
+    [s => s.activeMs++, /расходится/],
+    [s => s.keys[0].downs = Number.MAX_SAFE_INTEGER + 1, /агрегат/],
+    [s => s.keys[0].completedHolds = 0, /агрегат/],
+    [s => s.keys.push(s.keys[0]), /агрегат/],
+    [s => s.chords[0].modifiers = ['key.38', 'key.38'], /сочетание/],
+    [s => s.chords[0].modifiers = ['key.E0.38'], /сочетание/],
+    [s => s.chords[0].physicalId = 'key.38', /сочетание/],
+    [s => s.chords[0].count = 2, /сочетание/],
+    [s => {
+      s.keys.push(key('key.E0.38'));
+      s.chords.push({physicalId: 'key.10', modifiers: ['key.E0.38'], count: 1});
+    }, /сочетание/],
+    [s => {
+      s.keys[0].downs = s.keys[0].completedHolds = 2;
+      s.chords.push(s.chords[0]);
+    }, /Повторяется сочетание/],
+    [s => s.quality.status = 'complete', /качества/],
+    [s => s.quality.lastCheckpointOffsetMs--, /качества/],
+    [s => s.quality.failureCode = 'BAD_CODE', /качества/],
+    [s => s.quality.chatMayBeIncluded = false, /качества/],
+    [s => s.quality.crashRecovered = true, /качества/]
+  ];
+  for (const [mutate, message] of mutations) {
+    const session = example();
+    mutate(session);
+    assert.throws(() => decode(session), message);
+  }
+});
