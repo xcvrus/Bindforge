@@ -64,13 +64,14 @@ async function testPage(cdp, tmp) {
   await send('Page.navigate', {url});
   await until(() => evaluate("location.href.endsWith('/analytics.html') && document.readyState === 'complete'"), 'page load');
   assert.equal(await evaluate("document.querySelector('#session').hidden"), true);
+  assert.equal(await evaluate("document.querySelector('#open-comparison').hidden"), true);
   assert.equal(await evaluate("typeof RecorderAnalytics"), 'object');
   await send('Page.setInterceptFileChooserDialog', {enabled: true});
   events.length = 0;
 
-  async function choose(files) {
+  async function choose(files, button = 'open-file') {
     const previous = events.length;
-    await evaluate("document.querySelector('#open-file').click()");
+    await evaluate(`document.getElementById(${JSON.stringify(button)}).click()`);
     const opened = await until(() => events.slice(previous).find(event =>
       event.method === 'Page.fileChooserOpened'), 'file chooser');
     await send('DOM.setFileInputFiles', {files, backendNodeId: opened.params.backendNodeId});
@@ -142,8 +143,9 @@ async function testPage(cdp, tmp) {
   // Hold a read while a later file finishes to exercise the asynchronous UI state.
   await evaluate(`(() => {
     const read = File.prototype.arrayBuffer;
+    window.delayedReadName = 'broken.json';
     File.prototype.arrayBuffer = function () {
-      if (this.name === 'broken.json') {
+      if (this.name === window.delayedReadName) {
         return new Promise(resolve => {
           window.releaseOldRead = async () => resolve(await read.call(this));
         });
@@ -158,6 +160,84 @@ async function testPage(cdp, tmp) {
   await evaluate('window.releaseOldRead()');
   assert.equal(await cell('import-error'), '');
   assert.equal(await cell('session-name'), 'zero.json');
+
+  function writeMeasurement(name, sample, activeMs, status) {
+    const data = JSON.parse(sample);
+    data.keys[0].downs = data.keys[0].completedHolds = 12;
+    data.activeMs = activeMs;
+    data.elapsedMs = data.quality.lastCheckpointOffsetMs = activeMs + 60;
+    data.focusGaps = [{startOffsetMs: activeMs, endOffsetMs: activeMs + 60, reason: 'paused'}];
+    data.endedUtc = new Date(Date.parse(data.startedUtc) + data.elapsedMs).toISOString();
+    data.quality.status = status;
+    data.quality.focusUncertain = status === 'partial' ? 1 : 0;
+    const file = join(tmp, name);
+    writeFileSync(file, JSON.stringify(data));
+    return file;
+  }
+
+  const short = writeMeasurement('short-v1.json', originals[1], 60000, 'partial');
+  const long = writeMeasurement('long-v2.json', originals[0], 120000, 'complete');
+  const comparisonFiles = [short, long, zero];
+  const savedComparisons = comparisonFiles.map(file => readFileSync(file));
+  const comparisonNames = () => evaluate("[...document.querySelectorAll('#comparison-sessions .file-name')].map(node => node.textContent)");
+  const comparisonRow = (kind, label) => evaluate(`(() => {
+    const body = document.getElementById(${JSON.stringify('compare-' + kind + '-rows')});
+    const row = [...body.rows].find(row => row.cells[0].textContent === ${JSON.stringify(label)});
+    const [title, first, second, delta] = row.cells;
+    return [title.textContent, first.firstChild.textContent, first.lastElementChild.textContent,
+      second.firstChild.textContent, second.lastElementChild.textContent, delta.textContent];
+  })()`);
+
+  await evaluate("window.delayedReadName = ''");
+  await choose([short]);
+  await until(async () => await cell('session-name') === 'short-v1.json', 'first comparison file loaded');
+  await choose([long], 'open-comparison');
+  await until(async () => (await comparisonNames())[1] === 'long-v2.json', 'comparison loaded');
+  assert.deepEqual(await comparisonNames(), ['short-v1.json', 'long-v2.json']);
+  assert.equal(await evaluate("document.getElementById('session').hidden && !document.getElementById('comparison').hidden"), true);
+  assert.deepEqual(await comparisonRow('keys', 'Q'), ['Q', '12', '12,0 / мин', '12', '6,0 / мин', '−6,0']);
+  assert.deepEqual(await comparisonRow('chords', 'Левый Alt + Q'), ['Левый Alt + Q', '1', '1,0 / мин', '1', '0,5 / мин', '−0,5']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-card .active')].map(node => node.textContent)"), ['1 мин', '2 мин']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.session-card .gap-summary')].map(node => node.textContent)"), ['1 · 0,060 с суммарно', '1 · 0,060 с суммарно']);
+  assert.match(await evaluate("document.querySelector('.session-card .recording-quality').textContent"), /Запись неполная/);
+  assert.equal(await evaluate("document.querySelector('.session-card:nth-child(2) .recording-quality').textContent"), 'Запись завершена');
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+
+  await choose([], 'open-comparison');
+  await choose([invalid], 'open-comparison');
+  await until(() => cell('comparison-error'), 'second file error');
+  assert.deepEqual(await comparisonNames(), ['short-v1.json', 'long-v2.json']);
+  await choose([invalid]);
+  await until(() => cell('import-error'), 'first file error while comparing');
+  assert.deepEqual(await comparisonNames(), ['short-v1.json', 'long-v2.json']);
+  assert.deepEqual(await comparisonRow('keys', 'Q'), ['Q', '12', '12,0 / мин', '12', '6,0 / мин', '−6,0']);
+
+  await choose([zero], 'open-comparison');
+  await until(async () => (await comparisonNames())[1] === 'zero.json', 'zero-duration comparison');
+  assert.equal(await cell('comparison-error'), '');
+  assert.equal(await evaluate("document.getElementById('comparison-unavailable').hidden"), false);
+  assert.deepEqual(await comparisonRow('keys', 'Q'), ['Q', '12', '12,0 / мин', '0', '—', '—']);
+
+  // Reads in the two slots may finish in either order. Closing cancels a pending second read.
+  await evaluate("window.delayedReadName = 'short-v1.json'; window.releaseOldRead = null");
+  await choose([short], 'open-comparison');
+  await until(() => evaluate("typeof window.releaseOldRead === 'function'"), 'second file read pending');
+  await choose([long]);
+  await until(async () => (await comparisonNames())[0] === 'long-v2.json', 'first slot replaced independently');
+  await evaluate('window.releaseOldRead()');
+  await until(async () => (await comparisonNames())[1] === 'short-v1.json', 'second slot finishes after first');
+  assert.deepEqual(await comparisonRow('keys', 'Q'), ['Q', '12', '6,0 / мин', '12', '12,0 / мин', '+6,0']);
+
+  await evaluate("window.delayedReadName = 'zero.json'; window.releaseOldRead = null");
+  await choose([zero], 'open-comparison');
+  await until(() => evaluate("typeof window.releaseOldRead === 'function'"), 'read pending before closing');
+  await evaluate("document.getElementById('close-comparison').click()");
+  await evaluate('window.releaseOldRead()');
+  assert.equal(await evaluate("document.getElementById('comparison').hidden && !document.getElementById('session').hidden"), true);
+  assert.equal(await cell('session-name'), 'long-v2.json');
+  assert.equal(await cell('comparison-status'), '');
+  assert.deepEqual(await comparisonNames(), []);
+  for (const [index, file] of comparisonFiles.entries()) assert.deepEqual(readFileSync(file), savedComparisons[index]);
 
   const storage = await evaluate(`(async () => ({
     local: localStorage.length, session: sessionStorage.length,
@@ -199,7 +279,7 @@ async function main() {
     assert.ok(page, 'Chromium did not expose a page');
     cdp = await connect(page.webSocketDebuggerUrl);
     await testPage(cdp, tmp.path);
-    console.log('T36: browser import, cancellation, replacement, mobile width and local-only processing passed.');
+    console.log('T36 and T38: single import, comparison, independent replacement, mobile width and local-only processing passed.');
   } finally {
     cdp?.close();
     child.kill();

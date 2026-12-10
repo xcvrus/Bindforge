@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
-const {maxBytes, readSession} = require('../recorder-analytics.js');
+const {maxBytes, readSession, compareSessions} = require('../recorder-analytics.js');
 
 const v1 = readFileSync(join(__dirname, 'fixtures/analytics/session-v1.json'));
 const v2 = readFileSync(join(__dirname, 'fixtures/analytics/session-v2.json'));
@@ -159,4 +159,60 @@ test('T35: gap, holds, chord and quality inconsistencies are rejected', () => {
     mutate(session);
     assert.throws(() => decode(session), message);
   }
+});
+
+function measuredSession(file, activeMs, keys, chords = []) {
+  const session = JSON.parse(file);
+  session.activeMs = activeMs;
+  session.elapsedMs = session.quality.lastCheckpointOffsetMs = activeMs;
+  session.focusGaps = [];
+  session.endedUtc = new Date(Date.parse(session.startedUtc) + activeMs).toISOString();
+  session.keys = keys.map(row => session.schemaVersion === 1 ? {...row, repeatMakes: 50} : row);
+  session.chords = chords;
+  session.quality.failureCode = activeMs === 0 ? 'NO_CONFIRMED_INPUT' : null;
+  return decode(session);
+}
+
+test('T37: compare v1 and v2 rates by physical key and full combination', () => {
+  const first = measuredSession(v1, 60000, [key('key.10', 12), key('key.38', 4)], [
+    {physicalId: 'key.10', modifiers: ['key.38'], count: 4}
+  ]);
+  const second = measuredSession(v2, 120000, [key('key.10', 12), key('key.E0.38', 4)], [
+    {physicalId: 'key.10', modifiers: ['key.E0.38'], count: 4}
+  ]);
+  const result = compareSessions(first, second);
+  assert.deepEqual(result.keys, [
+    {id: 'key.10', label: 'Q', firstCount: 12, secondCount: 12, firstRate: 120n, secondRate: 60n, delta: -60n},
+    {id: 'key.38', label: 'Левый Alt', firstCount: 4, secondCount: 0, firstRate: 40n, secondRate: 0n, delta: -40n},
+    {id: 'key.E0.38', label: 'Правый Alt', firstCount: 0, secondCount: 4, firstRate: 0n, secondRate: 20n, delta: 20n}
+  ]);
+  assert.deepEqual(result.chords.map(row => [row.label, row.delta]), [
+    ['Левый Alt + Q', -40n], ['Правый Alt + Q', 20n]
+  ]);
+  assert.equal(first.totalDowns, 16n);
+  assert.equal(second.totalDowns, 16n);
+});
+
+test('T37: one or two zero-duration sessions keep counts and withhold the applicable rates', () => {
+  const zero = measuredSession(v2, 0, []);
+  const recorded = measuredSession(v1, 60000, [key('key.10', 2)]);
+  assert.deepEqual(compareSessions(zero, recorded).keys, [
+    {id: 'key.10', label: 'Q', firstCount: 0, secondCount: 2, firstRate: null, secondRate: 20n, delta: null}
+  ]);
+  assert.deepEqual(compareSessions(recorded, zero).keys, [
+    {id: 'key.10', label: 'Q', firstCount: 2, secondCount: 0, firstRate: 20n, secondRate: null, delta: null}
+  ]);
+  assert.deepEqual(compareSessions(zero, zero), {keys: [], chords: []});
+});
+
+test('T37: delta rounds only after subtraction and equal changes are ordered by code', () => {
+  const first = measuredSession(v2, 63000, [key('key.11'), key('key.10')]);
+  const second = measuredSession(v2, 65000, [key('key.10'), key('key.11')]);
+  assert.deepEqual(compareSessions(first, second).keys.map(({id, firstRate, secondRate, delta}) =>
+    [id, firstRate, secondRate, delta]), [['key.10', 10n, 9n, 0n], ['key.11', 10n, 9n, 0n]]);
+
+  const half = measuredSession(v2, 1200000, [key('key.10')]);
+  const empty = measuredSession(v2, 1200000, []);
+  assert.equal(compareSessions(half, empty).keys[0].delta, -1n);
+  assert.equal(compareSessions(empty, half).keys[0].delta, 1n);
 });

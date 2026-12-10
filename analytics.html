@@ -20,11 +20,17 @@
         <p>Откройте JSON Recorder, чтобы увидеть статистику ввода за одну сессию Dota 2.</p>
         <p class="muted" id="local-note">Файл обрабатывается локально в браузере.</p>
       </div>
-      <button id="open-file" class="primary" type="button" aria-describedby="local-note">Открыть JSON</button>
+      <div class="session-actions">
+        <button id="open-file" class="primary" type="button" aria-describedby="local-note">Открыть JSON</button>
+        <button id="open-comparison" type="button" hidden>Сравнить с другой сессией</button>
+      </div>
       <input id="session-file" type="file" accept=".json,application/json" hidden>
+      <input id="comparison-file" type="file" accept=".json,application/json" hidden>
     </div>
     <p id="import-status" class="muted" role="status"></p>
     <p id="import-error" class="notice error" role="alert"></p>
+    <p id="comparison-status" class="muted" role="status"></p>
+    <p id="comparison-error" class="notice error" role="alert"></p>
 
     <section id="session" aria-labelledby="session-title" hidden>
       <div class="session-heading">
@@ -61,6 +67,57 @@
         </section>
       </div>
     </section>
+
+    <section id="comparison" aria-labelledby="comparison-title" hidden>
+      <div class="comparison-heading">
+        <h2 id="comparison-title">Сравнение сессий</h2>
+        <button id="close-comparison" type="button">Вернуться к одной сессии</button>
+      </div>
+      <div id="comparison-sessions" class="comparison-sessions"></div>
+      <p class="muted">В колонках сессий указаны число нажатий и частота за активную минуту. Разница — частота второй сессии минус частота первой до округления.</p>
+      <p id="comparison-unavailable" class="muted" hidden>Для сравнения частот нужно положительное активное время в обеих записях.</p>
+      <p class="muted">Указаны физические позиции клавиш и кнопок. В записи может быть ввод из чата.</p>
+
+      <section class="ranking comparison-ranking" aria-labelledby="compare-keys-title">
+        <h3 id="compare-keys-title">Клавиши и кнопки мыши</h3>
+        <p id="compare-keys-empty" class="muted" hidden>В обеих записях нет нажатий клавиш и кнопок мыши.</p>
+        <table id="compare-keys-table" class="comparison-table" aria-labelledby="compare-keys-title" hidden>
+          <thead><tr>
+            <th scope="col">Клавиша или кнопка</th>
+            <th scope="col">Первая</th>
+            <th scope="col">Вторая</th>
+            <th scope="col">Разница / мин</th>
+          </tr></thead>
+          <tbody id="compare-keys-rows"></tbody>
+        </table>
+        <button id="compare-keys-more" class="more" type="button" hidden>Показать ещё</button>
+      </section>
+      <section class="ranking comparison-ranking" aria-labelledby="compare-chords-title">
+        <h3 id="compare-chords-title">Сочетания</h3>
+        <p id="compare-chords-empty" class="muted" hidden>В обеих записях нет сочетаний с модификаторами.</p>
+        <table id="compare-chords-table" class="comparison-table" aria-labelledby="compare-chords-title" hidden>
+          <thead><tr>
+            <th scope="col">Сочетание</th>
+            <th scope="col">Первая</th>
+            <th scope="col">Вторая</th>
+            <th scope="col">Разница / мин</th>
+          </tr></thead>
+          <tbody id="compare-chords-rows"></tbody>
+        </table>
+        <button id="compare-chords-more" class="more" type="button" hidden>Показать ещё</button>
+      </section>
+    </section>
+    <template id="comparison-card">
+      <div class="session-card">
+        <h3></h3>
+        <p class="file-name muted"></p>
+        <dl>
+          <div><dt>Активное время</dt><dd class="active"></dd></div>
+          <div><dt>Пропуски записи</dt><dd class="gap-summary"></dd></div>
+        </dl>
+        <p class="recording-quality"></p>
+      </div>
+    </template>
   </main>
 </body>
 </html>

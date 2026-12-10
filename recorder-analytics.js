@@ -195,15 +195,27 @@ const RecorderAnalytics = (() => {
     return keyLabels[id] ?? id;
   }
 
+  function compareIds(a, b) {
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  }
+
   function ranked(rows) {
-    return rows.sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return rows.sort((a, b) => b.count - a.count || compareIds(a, b));
+  }
+
+  function roundRatio(numerator, denominator) {
+    if (numerator < 0n) return -((-numerator + denominator / 2n) / denominator);
+    return (numerator + denominator / 2n) / denominator;
+  }
+
+  function perMinute(count, activeMs) {
+    // Keep rates exact even when the sum of individually safe counts is large.
+    return activeMs === 0n ? null : roundRatio(BigInt(count) * 600000n, activeMs);
   }
 
   function summarize(session, gapMs, totalDowns, interrupted) {
     const {activeMs, focusGaps, quality, endedUtc} = session;
-    const active = BigInt(activeMs);
-    // Keep the summary exact even when the sum of individually safe counts is large.
-    const rateTenths = activeMs === 0 ? null : (totalDowns * 600000n + active / 2n) / active;
+    const rateTenths = perMinute(totalDowns, BigInt(activeMs));
     return {
       activeMs, totalDowns, rateTenths, gapMs, gapCount: focusGaps.length,
       quality, endedUtc, interrupted,
@@ -215,6 +227,48 @@ const RecorderAnalytics = (() => {
         label: [...chord.modifiers, chord.physicalId].map(keyLabel).join(' + '),
         count: chord.count
       })))
+    };
+  }
+
+  function compareRows(firstRows, secondRows, firstActive, secondActive) {
+    const rows = new Map();
+    for (const {id, label, count} of firstRows) {
+      rows.set(id, {id, label, firstCount: count, secondCount: 0});
+    }
+    for (const {id, label, count} of secondRows) {
+      const row = rows.get(id);
+      if (row) row.secondCount = count;
+      else rows.set(id, {id, label, firstCount: 0, secondCount: count});
+    }
+    const denominator = firstActive * secondActive;
+    const result = Array.from(rows.values(), row => {
+      const {firstCount, secondCount} = row;
+      // Subtract the unrounded rates before rounding the signed difference.
+      const difference = BigInt(secondCount) * firstActive - BigInt(firstCount) * secondActive;
+      return {
+        ...row,
+        firstRate: perMinute(firstCount, firstActive),
+        secondRate: perMinute(secondCount, secondActive),
+        delta: denominator === 0n ? null : roundRatio(difference * 600000n, denominator)
+      };
+    });
+    const sortValue = row => {
+      if (row.delta === null) return BigInt(row.firstCount) + BigInt(row.secondCount);
+      return row.delta < 0n ? -row.delta : row.delta;
+    };
+    return result.sort((a, b) => {
+      const left = sortValue(a);
+      const right = sortValue(b);
+      return left > right ? -1 : left < right ? 1 : compareIds(a, b);
+    });
+  }
+
+  function compareSessions(first, second) {
+    const firstActive = BigInt(first.activeMs);
+    const secondActive = BigInt(second.activeMs);
+    return {
+      keys: compareRows(first.keys, second.keys, firstActive, secondActive),
+      chords: compareRows(first.chords, second.chords, firstActive, secondActive)
     };
   }
 
@@ -255,7 +309,7 @@ const RecorderAnalytics = (() => {
     return summarize(session, gapMs, totalDowns, interrupted);
   }
 
-  return {maxBytes, readSession};
+  return {maxBytes, readSession, compareSessions};
 })();
 
 if (typeof module !== 'undefined') module.exports = RecorderAnalytics;
